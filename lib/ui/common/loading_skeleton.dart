@@ -3,7 +3,7 @@
 // Instagram swaps between the inbox and a conversation with `history.pushState`,
 // so the new surface appears instantly and a plain hard cut is jarring. The
 // motion layer slides one of these skeletons over the WebView for a split second
-// and then fades it out, so the change reads as a page that is still loading
+// and then slides it away, so the change reads as a page that is still loading
 // rather than a flash. They are pure decoration: they never decide navigation,
 // never read the page and never absorb pointer events (the overlay shell owns
 // the IgnorePointer).
@@ -11,9 +11,9 @@
 // The skeletons are deliberately **static**. A shimmer was the first design and
 // it repainted the whole screen every frame over a native platform view, which
 // is exactly where Flutter's Android compositor is most expensive (PROGRESS.md
-// §19). The overlay caches one skeleton in a RepaintBoundary and only moves or
-// fades that layer. Do not add a ticker or a per-frame effect here without
-// measuring it on a 120 Hz device first.
+// §19). The overlay caches one skeleton in a RepaintBoundary and only moves that
+// layer. Do not add a ticker or a per-frame effect here without measuring it on
+// a 120 Hz device first.
 
 import 'package:flutter/material.dart';
 

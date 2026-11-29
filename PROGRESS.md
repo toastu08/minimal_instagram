@@ -33,7 +33,7 @@ DM (untested) and a simulated session expiry.
 | M5 Single-item focus | **Done** | Reel guard and Mode B verified on device; post-from-DM path untested (no post in the test thread). See §11 |
 | M6 Settings/debug | **Done** | Persisted reels toggle, version, release manifest, release smoke test. See §14 |
 | M7 Regression tests | **Done** | Fixture site + 8 on-device integration tests. See §16 |
-| M8 Motion | **Done (performance pass; S23 check pending)** | Static skeleton, tick-free hold, notifier isolation; fade retained. See §17 and §19 |
+| M8 Motion | **Done (performance pass; S23 check pending)** | Static skeleton, tick-free hold, slide-out exit, notifier isolation. See §17 and §19 |
 | M9 Header refinement | **Started** | Black bar + centered wordmark + back/settings; debug via wordmark long-press. See §18 |
 
 **Open bugs:** none. B1 (§15) was fixed and verified on device on 2026-11-23.
@@ -1084,8 +1084,9 @@ that is not worth a second build configuration today.
 > **2026-11-29 performance pass (an optimization feature, not a bug fix).** The
 > shimmer and its full-screen `ShaderMask` were removed; the skeleton is now a
 > static cached layer, the hold is tick-free, and load progress no longer
-> rebuilds the WebView. The fade is retained. See §19. The shimmer/fade numbers
-> below describe the first pass and are kept as history.
+> rebuilds the WebView. The fade was first retained, then replaced by a slide-out
+> on 2026-11-29. See §19. The shimmer/fade numbers below describe the earlier
+> passes and are kept as history.
 
 ### Why it was needed
 
@@ -1133,10 +1134,10 @@ guarantee (AGENTS.md §2.7).
    idle. Entering a conversation (`forward`) slides in the conversation skeleton
    (static gray chat bubbles) from the right; leaving (`back`) slides in the
    inbox skeleton (notes circles over conversation rows) from the left. Both
-   hold a beat and fade out. The first forward of a session uses the slower
-   ~750 ms timeline because the thread really loads; every other move — later
-   forwards and all backs — uses a fast ~300 ms timeline because the WebView
-   swaps instantly.
+   hold a beat and slide away (forward exits left, back exits right). The first
+   forward of a session uses the slower ~750 ms timeline because the thread
+   really loads; every other move — later forwards and all backs — uses a fast
+   ~300 ms timeline because the WebView swaps instantly.
 4. Reloads, cold starts, refused URLs, post pages and login pages all classify as
    `none`, so they never animate. `isReload` is also filtered on the history path.
 
@@ -1145,9 +1146,11 @@ guarantee (AGENTS.md §2.7).
 - This is a **first pass**, left deliberately easy to iterate. The forward
   skeleton timeline is ~750 ms on the first open of a session and ~300 ms after
   that; the backward inbox skeleton is always ~300 ms. Slide-in is ~32%, hold
-  ~43% and fade-out ~25% of whichever total (split at
-  `dm_transition_overlay.dart`'s `slideInEnd`/`holdEnd`). The first-pass shimmer
-  swept every 1100 ms; it was removed on 2026-11-29 (§19). All durations are
+  ~43% and slide-out ~25% of whichever total (split at
+  `dm_transition_overlay.dart`'s `slideInEnd`/`holdEnd`). The first pass ended in
+  a fade; it became a slide-out on 2026-11-29 (§19). The first-pass shimmer
+  swept every 1100 ms; it was removed in the same optimization work. All durations
+  are
   single constants, easy to tweak after seeing them on the emulator. Both
   skeleton layouts are generated to overfill the screen so they read as a full
   page, not a half screen with an imagined keyboard.
@@ -1260,7 +1263,7 @@ benchmark, so the real target is the phone.
 - `loading_skeleton.dart` ran a repeating 1100 ms shimmer through a full-screen
   `ShaderMask`, rebuilding the shader and repainting the skeleton every frame.
 - The fade's `Opacity` added a second full-screen offscreen pass for the last
-  25% of the timeline.
+  25% of the timeline. (That fade was later replaced by a slide-out; see below.)
 - `_transitionController` ran through the whole timeline, including the ~43%
   hold, so Flutter kept producing animated frames while the skeleton was still.
 - `_onProgressChanged` called `setState` on the whole screen for every progress
@@ -1280,10 +1283,10 @@ benchmark, so the real target is the phone.
   is a static `ColoredBox` plus shapes.
 - `lib/ui/common/dm_transition_overlay.dart`: `DmTransitionOverlay` is now a
   `StatelessWidget`. The skeleton is built once inside a `RepaintBoundary`; an
-  `AnimatedBuilder` with a stable child only updates a `FractionalTranslation`
-  and the fade's `Opacity`. No `ShaderMask`.
+  `AnimatedBuilder` with a stable child only updates a `FractionalTranslation`.
+  There is no `Opacity` and no `ShaderMask`.
 - `lib/webview/browser_screen.dart`:
-  - the timeline is split into slide-in -> hold -> fade; the controller is
+  - the timeline is split into slide-in -> hold -> slide-out; the controller is
     parked during the hold (`animateTo(slideInEnd)` -> `Timer` -> jump to
     `holdEnd` -> `animateTo(1.0)`), so the hold produces no Flutter frames;
   - a one-frame post-frame defer lets the WebView's first paint after
@@ -1293,19 +1296,19 @@ benchmark, so the real target is the phone.
   - `buildWebViewSettings()` is memoized;
   - the 300 ms debounce is direction-aware: same-direction duplicates are still
     absorbed, but a rapid back can interrupt a forward.
-- The **fade is retained** by product decision on 2026-11-29. It is the only
-  deliberate full-screen offscreen pass left, limited to the last 25% of the
-  timeline (188 ms first / 75 ms fast). If the phone still janks in profile
-  mode, the next step is a slide-out exit; the geometry is isolated, so that is
-  a small change.
+- The exit was first kept as a fade by product decision. After the user tested
+  the static-skeleton build on the S23 and confirmed a noticeable improvement,
+  the fade was replaced by a **slide-out** on 2026-11-29: forward exits left,
+  back exits right. The motion is now transform-only; there is no `Opacity` and
+  no full-screen offscreen pass at all.
 
 ### Expected effect
 
 - Animated frames: the first forward was 750 ms of animation; it is now 240 ms
-  slide-in + 188 ms fade = 428 ms, with 322 ms of no frames. Fast moves were
-  300 ms; they are now 96 ms + 75 ms = 171 ms, with 129 ms of no frames.
+  slide-in + 188 ms slide-out = 428 ms, with 322 ms of no frames. Fast moves
+  were 300 ms; they are now 96 ms + 75 ms = 171 ms, with 129 ms of no frames.
 - The shimmer's per-frame full-screen repaint and shader mask are gone.
-- The fade reuses the cached skeleton layer; only the last quarter pays an
+- The exit moves the cached skeleton layer with a translation; there is no
   `Opacity` pass.
 - Progress updates repaint a 2dp bar instead of rebuilding the screen and the
   WebView.
@@ -1315,8 +1318,8 @@ benchmark, so the real target is the phone.
 - `flutter analyze`: clean.
 - `flutter test`: 134 tests pass.
 - `flutter test integration_test -d emulator-5554`: 8 tests pass.
-- `test/dm_transition_overlay_test.dart` asserts no `ShaderMask`, a single
-  `Opacity`, a `RepaintBoundary`, and pointer transparency.
+- `test/dm_transition_overlay_test.dart` asserts no `ShaderMask`, no `Opacity`, a
+  `RepaintBoundary`, and pointer transparency.
 - A debug fixture recording (during the integration test) shows the static
   skeleton rendering over the thread with no shimmer: the shapes are a still
   picture. The test harness does not drive the app's real-time frame loop to
@@ -1325,7 +1328,7 @@ benchmark, so the real target is the phone.
   session), so the real DM motion could not be walked there.
 - **S23 profile verification is the remaining step.** Run
   `flutter run --profile -d <s23>` or install a profile APK; walk `SPEC.md`
-  §10.6 and record whether the slide and fade are smooth. Do not use a debug
+  §10.6 and record whether the slide-in/out motion is smooth. Do not use a debug
   build for this judgement.
 
 ### Files touched
@@ -1342,8 +1345,8 @@ benchmark, so the real target is the phone.
   controllable per-frame cost was removed and the animated window was cut by
   roughly 43%, but 60/120 fps over a hybrid-composition WebView cannot be
   promised on every device.
-- The fade is still an `Opacity` saveLayer. It is the next thing to remove if
-  the phone still stutters.
+- The exit is transform-only. If the phone still stutters, the next levers are
+  shorter limbs or texture-layer composition (below).
 - Texture-layer composition (`useHybridComposition: false`) would make overlays
   cheap by compositing the WebView as a texture, but it adds a copy per WebView
   frame and can hurt scrolling. It was not changed here; test it only if needed.

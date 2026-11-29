@@ -168,14 +168,14 @@ depends on Instagram's labels, and a redesign could weaken it.
 Opening a conversation used to be an instant jump, because Instagram's web
 version does not slide from the message list into a chat. The app now hides that
 jump behind a short "still loading" skeleton — a dark screen of gray message
-shapes that slides in, lingers a moment and fades away, as if the chat were
+shapes that slides in, lingers a moment and slides away, as if the chat were
 still loading. Going back to the inbox plays the same trick with a skeleton of
 the inbox list, so the return feels like a loading screen too. The shapes are a
 still picture (the old version had a moving shine over them); during the pause
-the phone is not drawing anything at all, so it only has to move or fade one
-picture. That is a performance choice: it keeps the motion light on a real
-phone. It is decoration, not part of the lock on the door. You can turn it off
-in Settings, and the phone's own "remove animations" setting always wins.
+the phone is not drawing anything at all, so it only has to move one picture.
+That is a performance choice: it keeps the motion light on a real phone. It is
+decoration, not part of the lock on the door. You can turn it off in Settings,
+and the phone's own "remove animations" setting always wins.
 
 Two honest notes. First, both the reel viewer and the sign-up flow belong to
 Instagram and have no address of their own; the app's grip on them is strong but

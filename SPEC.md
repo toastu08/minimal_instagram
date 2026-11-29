@@ -105,25 +105,25 @@ with a client-side `pushState` that renders no transition, so the change is a
 hard cut. The app adds one short cosmetic motion over that cut:
 
 - entering a conversation slides in a dark "still loading" skeleton from the
-  right, holds it a beat and fades it out, masking the swap;
+  right, holds it a beat and slides it away to the left, masking the swap;
 - returning to the inbox slides in a matching "still loading" inbox skeleton
-  from the left, then fades it out.
+  from the left, holds it, then slides it away to the right.
 
 The direction comes from the URL path only — inbox-level `/direct/inbox` and
 `/direct/requests`, thread-level `/direct/t/<id>` — through
 `lib/navigation/dm_transition.dart`. Query strings and fragments are ignored.
 
 The skeleton is a **static picture**, not a shimmer. It is built once, cached in
-a repaint boundary, and only translated and faded. That is a deliberate
-performance feature, not a visual detail: Flutter's Android platform-view path
-pays a synchronization cost on every frame in which Flutter content animates
-above the WebView, and the old full-screen `ShaderMask` forced an extra offscreen
-pass on every one of those frames. The shimmer was removed in the 2026-11-29
-performance pass; the fade remains, so its `Opacity` pass is the only deliberate
-offscreen cost, limited to the last quarter of the timeline. The hold between the
-slide and the fade is also tick-free — the animation controller is parked — so
-the WebView gets the phone to itself while the page settles. See `PROGRESS.md`
-§19.
+a repaint boundary, and only translated. That is a deliberate performance
+feature, not a visual detail: Flutter's Android platform-view path pays a
+synchronization cost on every frame in which Flutter content animates above the
+WebView, and the old full-screen `ShaderMask` forced an extra offscreen pass on
+every one of those frames. The shimmer was removed in the 2026-11-29 performance
+pass; in the second pass the fade was replaced by a slide-out, so the whole
+motion is now transform-only and there is no `Opacity`/offscreen pass at all. The
+hold between the slide-in and the slide-out is also tick-free — the animation
+controller is parked — so the WebView gets the phone to itself while the page
+settles. See `PROGRESS.md` §19.
 
 This is **cosmetic and best effort**, like the sanitizer (AGENTS.md §2.7). It
 never decides navigation, never blocks input, and a missing or ambiguous signal
@@ -475,19 +475,21 @@ driven by an integration test.
 
 A cosmetic motion between the inbox and a conversation so the WebView's hard
 `pushState` cut feels alive. Entering a conversation slides in a "loading"
-skeleton and fades it out; leaving it slides in a matching "loading" inbox
-skeleton. Direction is derived from the URL; the route policy is unchanged.
+skeleton, holds it a beat and slides it away; leaving it slides in a matching
+"loading" inbox skeleton and does the same in reverse. Direction is derived from
+the URL; the route policy is unchanged.
 
-2026-11-29 performance pass (**an optimization feature, not a bug fix**): the
+2026-11-29 performance passes (**optimization features, not bug fixes**): the
 skeleton became static (the shimmer was removed), the hold became tick-free, and
-load progress no longer rebuilds the WebView. The fade is retained. See
-`PROGRESS.md` §19.
+load progress no longer rebuilds the WebView. The fade was then replaced by a
+slide-out, so the motion is transform-only. See `PROGRESS.md` §19.
 
 **Acceptance:** manual checklist §10.6 passes; `flutter analyze`, `flutter test`
 and `flutter test integration_test` clean; the animation is suppressed by the
 setting and by the system reduce-motion flag; no new dependency is added; the
-skeleton contains no `ShaderMask` or repeating ticker, and the motion is judged
-on a **profile** build (a debug build is not a fair smoothness test).
+skeleton contains no `ShaderMask`, no `Opacity` and no repeating ticker, and the
+motion is judged on a **profile** build (a debug build is not a fair smoothness
+test).
 
 ### M9 — Header refinement
 
@@ -606,9 +608,9 @@ reload backstop.
 
 ### 10.6 Motion (M8)
 
-- [ ] Opening a conversation slides in a dark "loading" skeleton, holds it, then fades it out
-- [ ] Going back to the inbox slides in a dark "loading" inbox skeleton, then fades it out
-- [ ] The skeleton is a still picture (no shimmer); it slides, holds, fades
+- [ ] Opening a conversation slides in a dark "loading" skeleton, holds it, then slides it out
+- [ ] Going back to the inbox slides in a dark "loading" inbox skeleton, holds it, then slides it out
+- [ ] The skeleton is a still picture (no shimmer); it slides in, holds, slides out
 - [ ] Reloading a page does not play the transition
 - [ ] Settings → Motion → Slide transitions off makes both directions instant
 - [ ] With the phone's "remove animations" setting on, both are instant

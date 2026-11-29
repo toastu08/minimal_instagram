@@ -13,7 +13,7 @@ import 'package:minimal_instagram/ui/common/dm_transition_overlay.dart';
 import 'package:minimal_instagram/ui/common/loading_skeleton.dart';
 
 void main() {
-  test('forward skeleton slides in from the right and settles', () {
+  test('forward skeleton slides in from the right and exits left', () {
     expect(DmTransitionOverlay.skeletonSlideX(DmTransition.forward, 0), 1);
     // Mid-slide is strictly between the edges.
     expect(
@@ -24,13 +24,23 @@ void main() {
       DmTransitionOverlay.skeletonSlideX(DmTransition.forward, 0.16),
       lessThan(1),
     );
-    // Settles to 0 at the end of the slide-in and holds through the fade.
+    // Settles to 0 at the end of the slide-in and stays there through the hold.
     expect(DmTransitionOverlay.skeletonSlideX(DmTransition.forward, 0.32), 0);
     expect(DmTransitionOverlay.skeletonSlideX(DmTransition.forward, 0.5), 0);
-    expect(DmTransitionOverlay.skeletonSlideX(DmTransition.forward, 1), 0);
+    expect(DmTransitionOverlay.skeletonSlideX(DmTransition.forward, 0.75), 0);
+    // The exit is a slide to the left, not a fade.
+    expect(
+      DmTransitionOverlay.skeletonSlideX(DmTransition.forward, 0.875),
+      lessThan(0),
+    );
+    expect(
+      DmTransitionOverlay.skeletonSlideX(DmTransition.forward, 0.875),
+      greaterThan(-1),
+    );
+    expect(DmTransitionOverlay.skeletonSlideX(DmTransition.forward, 1), -1);
   });
 
-  test('back skeleton slides in from the left and settles', () {
+  test('back skeleton slides in from the left and exits right', () {
     expect(DmTransitionOverlay.skeletonSlideX(DmTransition.back, 0), -1);
     expect(
       DmTransitionOverlay.skeletonSlideX(DmTransition.back, 0.16),
@@ -42,17 +52,23 @@ void main() {
     );
     expect(DmTransitionOverlay.skeletonSlideX(DmTransition.back, 0.32), 0);
     expect(DmTransitionOverlay.skeletonSlideX(DmTransition.back, 0.5), 0);
-    expect(DmTransitionOverlay.skeletonSlideX(DmTransition.back, 1), 0);
+    expect(DmTransitionOverlay.skeletonSlideX(DmTransition.back, 0.75), 0);
+    expect(
+      DmTransitionOverlay.skeletonSlideX(DmTransition.back, 0.875),
+      greaterThan(0),
+    );
+    expect(
+      DmTransitionOverlay.skeletonSlideX(DmTransition.back, 0.875),
+      lessThan(1),
+    );
+    expect(DmTransitionOverlay.skeletonSlideX(DmTransition.back, 1), 1);
   });
 
-  test('skeleton holds fully opaque then fades out', () {
-    expect(DmTransitionOverlay.skeletonOpacity(0), 1);
-    expect(DmTransitionOverlay.skeletonOpacity(0.5), 1);
-    expect(DmTransitionOverlay.skeletonOpacity(0.75), 1);
-    // Mid-fade is strictly between opaque and transparent.
-    expect(DmTransitionOverlay.skeletonOpacity(0.875), greaterThan(0));
-    expect(DmTransitionOverlay.skeletonOpacity(0.875), lessThan(1));
-    expect(DmTransitionOverlay.skeletonOpacity(1), closeTo(0, 1e-9));
+  test('skeleton rests at zero through the hold', () {
+    for (final double p in <double>[0.32, 0.5, 0.75]) {
+      expect(DmTransitionOverlay.skeletonSlideX(DmTransition.forward, p), 0);
+      expect(DmTransitionOverlay.skeletonSlideX(DmTransition.back, p), 0);
+    }
   });
 
   Future<void> pumpOverlay(
@@ -101,8 +117,9 @@ void main() {
 
       expect(find.byType(ConversationSkeleton), findsOneWidget);
       expect(find.byType(InboxSkeleton), findsNothing);
-      // The shimmer and its full-screen ShaderMask were removed on purpose:
-      // they repainted the whole skeleton every frame over the platform view.
+      // The shimmer, its full-screen ShaderMask and the fade were removed on
+      // purpose: they repainted or saveLayered the whole screen over the
+      // platform view.
       expect(
         find.descendant(
           of: find.byType(DmTransitionOverlay),
@@ -115,7 +132,7 @@ void main() {
           of: find.byType(DmTransitionOverlay),
           matching: find.byType(Opacity),
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.descendant(

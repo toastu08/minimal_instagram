@@ -79,11 +79,11 @@ class _BrowserScreenState extends State<BrowserScreen>
   /// one (see [_firstTiming] / [_fastTiming]).
   late final AnimationController _transitionController;
 
-  /// The first forward skeleton reveal of a session: slide-in -> hold -> fade.
+  /// The first forward skeleton reveal of a session: slide-in -> hold -> slide-out.
   static const _TransitionTiming _firstTiming = _TransitionTiming(
     slideIn: Duration(milliseconds: 240),
     hold: Duration(milliseconds: 322),
-    fadeOut: Duration(milliseconds: 188),
+    slideOut: Duration(milliseconds: 188),
   );
 
   /// Every other reveal — later forwards and all backs — where the WebView
@@ -91,7 +91,7 @@ class _BrowserScreenState extends State<BrowserScreen>
   static const _TransitionTiming _fastTiming = _TransitionTiming(
     slideIn: Duration(milliseconds: 96),
     hold: Duration(milliseconds: 129),
-    fadeOut: Duration(milliseconds: 75),
+    slideOut: Duration(milliseconds: 75),
   );
 
   /// Which way the current slide is playing. A notifier, not `setState`: starting
@@ -106,11 +106,11 @@ class _BrowserScreenState extends State<BrowserScreen>
   /// The WebView settings never change at runtime, so build them once.
   final InAppWebViewSettings _webViewSettings = buildWebViewSettings();
 
-  /// Invalidates pending slide-in/fade continuations when a new transition
+  /// Invalidates pending slide-in/slide-out continuations when a new transition
   /// starts or the screen is disposed.
   int _transitionToken = 0;
 
-  /// The parked-hold timer. Only alive between the slide-in and the fade.
+  /// The parked-hold timer. Only alive between the slide-in and the slide-out.
   Timer? _holdTimer;
 
   /// True once a conversation has been opened this session. The first open does
@@ -284,18 +284,18 @@ class _BrowserScreenState extends State<BrowserScreen>
     // last presented frame stays on screen while the WebView settles.
     _holdTimer = Timer(timing.hold, () {
       if (!mounted || token != _transitionToken) return;
-      unawaited(_runFadeOut(token, timing));
+      unawaited(_runSlideOut(token, timing));
     });
   }
 
-  /// Fades the parked skeleton out to reveal the loaded page.
-  Future<void> _runFadeOut(int token, _TransitionTiming timing) async {
-    // Jump to the start of the fade. The skeleton is at rest and fully opaque at
-    // both the slide-in end and the hold end, so this jump is invisible.
+  /// Slides the parked skeleton away to reveal the loaded page.
+  Future<void> _runSlideOut(int token, _TransitionTiming timing) async {
+    // Jump to the start of the slide-out. The skeleton is at rest at both the
+    // slide-in end and the hold end, so this jump is invisible.
     _transitionController.value = DmTransitionOverlay.holdEnd;
     try {
       await _transitionController
-          .animateTo(1.0, duration: timing.fadeOut, curve: Curves.linear)
+          .animateTo(1.0, duration: timing.slideOut, curve: Curves.linear)
           .orCancel;
     } on TickerCanceled {
       return;
@@ -976,19 +976,19 @@ class _BrowserScreenState extends State<BrowserScreen>
 
 /// The three legs of one slide.
 ///
-/// [slideIn] and [fadeOut] are animation durations; [hold] is a plain timer,
+/// [slideIn] and [slideOut] are animation durations; [hold] is a plain timer,
 /// which is what lets the controller be parked (and Flutter be idle) between
 /// them.
 class _TransitionTiming {
   const _TransitionTiming({
     required this.slideIn,
     required this.hold,
-    required this.fadeOut,
+    required this.slideOut,
   });
 
   final Duration slideIn;
   final Duration hold;
-  final Duration fadeOut;
+  final Duration slideOut;
 }
 
 /// The focus-mode banner shown over a single reel.
