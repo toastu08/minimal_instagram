@@ -7,13 +7,20 @@
 // rather than a flash. They are pure decoration: they never decide navigation,
 // never read the page and never absorb pointer events (the overlay shell owns
 // the IgnorePointer).
+//
+// The skeletons are deliberately **static**. A shimmer was the first design and
+// it repainted the whole screen every frame over a native platform view, which
+// is exactly where Flutter's Android compositor is most expensive (PROGRESS.md
+// §19). The overlay caches one skeleton in a RepaintBoundary and only moves or
+// fades that layer. Do not add a ticker or a per-frame effect here without
+// measuring it on a 120 Hz device first.
 
 import 'package:flutter/material.dart';
 
 /// A dark, non-interactive skeleton of a text conversation.
 ///
 /// Gray rounded rectangles stand in for message bubbles — incoming on the left,
-/// outgoing on the right. Rendered inside the shared shimmer frame; see
+/// outgoing on the right. Rendered inside the shared static frame; see
 /// [_SkeletonFrame].
 class ConversationSkeleton extends StatelessWidget {
   /// Creates the conversation skeleton.
@@ -43,62 +50,19 @@ class InboxSkeleton extends StatelessWidget {
   }
 }
 
-/// The shared dark backdrop and sweeping shimmer highlight.
+/// The shared dark backdrop.
 ///
-/// Both skeletons wrap their layout in this frame, which owns the repeating
-/// shimmer [AnimationController]. Its lifetime matches the widget's: when the
-/// overlay removes the skeleton from the tree, the controller is disposed.
-class _SkeletonFrame extends StatefulWidget {
+/// Both skeletons wrap their layout in this frame. It draws once: the overlay
+/// wraps the whole skeleton in a [RepaintBoundary] and animates the resulting
+/// layer, so this widget must stay free of tickers and per-frame effects.
+class _SkeletonFrame extends StatelessWidget {
   const _SkeletonFrame({required this.child});
 
   final Widget child;
 
   @override
-  State<_SkeletonFrame> createState() => _SkeletonFrameState();
-}
-
-class _SkeletonFrameState extends State<_SkeletonFrame>
-    with SingleTickerProviderStateMixin {
-  /// Drives the shimmer sweep. Repeats the whole time the skeleton is visible.
-  late final AnimationController _shimmer;
-
-  @override
-  void initState() {
-    super.initState();
-    _shimmer = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1100),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _shimmer.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: _background,
-      child: AnimatedBuilder(
-        animation: _shimmer,
-        builder: (BuildContext context, Widget? child) {
-          return ShaderMask(
-            blendMode: BlendMode.srcATop,
-            shaderCallback: (Rect bounds) => LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: const <Color>[_bubble, _highlight, _bubble],
-              stops: const <double>[0.35, 0.5, 0.65],
-              transform: _SlideGradientTransform(_shimmer.value),
-            ).createShader(bounds),
-            child: child,
-          );
-        },
-        child: widget.child,
-      ),
-    );
+    return ColoredBox(color: _background, child: child);
   }
 }
 
@@ -242,8 +206,8 @@ class _InboxPlaceholder extends StatelessWidget {
 
 /// A single gray rounded rectangle or circle — a bubble, avatar, note or name bar.
 ///
-/// Its real color is irrelevant under the shimmer (which replaces it), but it
-/// is gray so it still reads as a skeleton if the shimmer were ever absent.
+/// The gray is chosen to read as a loading placeholder on the near-black
+/// backdrop. The overlay supplies the motion; these shapes never animate.
 class _Pill extends StatelessWidget {
   const _Pill({
     required this.width,
@@ -268,27 +232,9 @@ class _Pill extends StatelessWidget {
   }
 }
 
-/// Slides a horizontal gradient by a fraction of the surface width.
-///
-/// A 0..1 value sweeps the highlight band from fully off-screen left to fully
-/// off-screen right, so a plain `repeat()` loops seamlessly.
-class _SlideGradientTransform extends GradientTransform {
-  const _SlideGradientTransform(this.value);
-
-  final double value;
-
-  @override
-  Matrix4? transform(Rect bounds, {TextDirection? textDirection}) {
-    return Matrix4.translationValues(bounds.width * (value * 3 - 1.5), 0, 0);
-  }
-}
-
 /// The near-black backdrop the shapes sit on (a deliberate loading look, not
 /// the app theme, so the reveal clearly reads as "still loading").
 const Color _background = Color(0xFF141414);
 
 /// The gray of the shapes.
 const Color _bubble = Color(0xFF2E2E30);
-
-/// The lighter band that sweeps across the shapes.
-const Color _highlight = Color(0xFF4A4A4E);

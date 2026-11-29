@@ -131,12 +131,12 @@ it away when you press "Clear session".
 | Part | Plain-English job |
 | --- | --- |
 | The startup file | Wakes the app up and hands control to the shell |
-| The shell | Draws the top bar, back button, and the window itself |
+| The shell | Draws the top bar (with the app's picture-name), back button, and the window itself |
 | The rulebook | The Doorman's list. One file. Nothing bypasses it |
 | The address helper | Knows the shape of Instagram addresses; builds them in one place |
 | The page decorator | The stylesheet and script that cover up Instagram's furniture |
 | The watch log | A rolling list of every door the Doorman allowed or refused |
-| The motion | Gives opening a conversation a brief "still loading" skeleton and leaving it a short slide, so it stops feeling like an instant jump |
+| The motion | Gives opening a conversation a brief "still loading" picture and leaving it a short slide, so it stops feeling like an instant jump. The picture is still, which keeps the phone's work light |
 | The hidden workshop | Debug-only screens, invisible in the version you would install |
 
 ---
@@ -170,9 +170,12 @@ version does not slide from the message list into a chat. The app now hides that
 jump behind a short "still loading" skeleton — a dark screen of gray message
 shapes that slides in, lingers a moment and fades away, as if the chat were
 still loading. Going back to the inbox plays the same trick with a skeleton of
-the inbox list, so the return feels like a loading screen too. It is decoration,
-not part of the lock on the door. You can turn it off in Settings, and the
-phone's own "remove animations" setting always wins.
+the inbox list, so the return feels like a loading screen too. The shapes are a
+still picture (the old version had a moving shine over them); during the pause
+the phone is not drawing anything at all, so it only has to move or fade one
+picture. That is a performance choice: it keeps the motion light on a real
+phone. It is decoration, not part of the lock on the door. You can turn it off
+in Settings, and the phone's own "remove animations" setting always wins.
 
 Two honest notes. First, both the reel viewer and the sign-up flow belong to
 Instagram and have no address of their own; the app's grip on them is strong but

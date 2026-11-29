@@ -17,6 +17,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -26,6 +27,7 @@ import '../core/settings/app_settings.dart';
 import '../navigation/dm_transition.dart';
 import '../navigation/instagram_routes.dart';
 import '../navigation/url_policy.dart';
+import '../ui/common/app_wordmark.dart';
 import '../ui/common/dm_transition_overlay.dart';
 import '../ui/common/error_view.dart';
 import '../ui/debug/debug_screen.dart';
@@ -69,32 +71,58 @@ class _BrowserScreenState extends State<BrowserScreen>
   /// The policy in force. Rebuilt when the user changes the reels preference.
   late UrlPolicy _policy = _buildPolicy();
 
-  /// Drives the inbox <-> conversation slide. Resting at 1 means "settled".
+  /// Drives one leg of the inbox <-> conversation slide at a time.
   ///
-  /// The duration is retargeted in [_playTransition]: entering a conversation
-  /// plays the slower skeleton timeline on the first open and a fast one after
-  /// that; leaving a conversation always plays the fast skeleton.
+  /// The controller is parked during the hold, so Flutter produces no frames
+  /// while the WebView settles. The first forward of a session uses the longer
+  /// timeline because the thread really loads; every other move uses the fast
+  /// one (see [_firstTiming] / [_fastTiming]).
   late final AnimationController _transitionController;
 
-  /// Length of the first forward skeleton reveal of a session (the thread really
-  /// loads, so it needs the longer mask): slide-in -> hold -> fade-out.
-  static const Duration _skeletonDuration = Duration(milliseconds: 750);
+  /// The first forward skeleton reveal of a session: slide-in -> hold -> fade.
+  static const _TransitionTiming _firstTiming = _TransitionTiming(
+    slideIn: Duration(milliseconds: 240),
+    hold: Duration(milliseconds: 322),
+    fadeOut: Duration(milliseconds: 188),
+  );
 
-  /// Length of every other reveal — later forwards and all backs — where the
-  /// WebView swaps instantly, so the skeleton just flashes over it.
-  static const Duration _skeletonDurationFast = Duration(milliseconds: 300);
+  /// Every other reveal — later forwards and all backs — where the WebView
+  /// swaps instantly, so the skeleton just flashes over it.
+  static const _TransitionTiming _fastTiming = _TransitionTiming(
+    slideIn: Duration(milliseconds: 96),
+    hold: Duration(milliseconds: 129),
+    fadeOut: Duration(milliseconds: 75),
+  );
 
-  /// Which way the current slide is playing; [DmTransition.none] when idle.
-  DmTransition _transitionDirection = DmTransition.none;
+  /// Which way the current slide is playing. A notifier, not `setState`: starting
+  /// or ending a slide must not rebuild the `InAppWebView` or the app bar.
+  final ValueNotifier<DmTransition> _transitionDirection =
+      ValueNotifier<DmTransition>(DmTransition.none);
+
+  /// Load progress for the 2dp app-bar bar. A notifier for the same reason: the
+  /// WebView is not rebuilt on every progress callback. Null means "no bar".
+  final ValueNotifier<double?> _loadProgress = ValueNotifier<double?>(null);
+
+  /// The WebView settings never change at runtime, so build them once.
+  final InAppWebViewSettings _webViewSettings = buildWebViewSettings();
+
+  /// Invalidates pending slide-in/fade continuations when a new transition
+  /// starts or the screen is disposed.
+  int _transitionToken = 0;
+
+  /// The parked-hold timer. Only alive between the slide-in and the fade.
+  Timer? _holdTimer;
 
   /// True once a conversation has been opened this session. The first open does
   /// a real load; after that Instagram swaps threads instantly, so the skeleton
   /// can be much shorter.
   bool _conversationOpenedOnce = false;
 
-  /// Rate-limits the slide so one navigation is not animated twice (a full load
-  /// can surface through both visited-history and load-stop).
+  /// Rate-limits duplicate signals for one navigation (a full load can surface
+  /// through both visited-history and load-stop). A different direction is a
+  /// real move and is allowed to interrupt.
   DateTime? _lastTransitionAt;
+  DmTransition? _lastTransitionDirection;
 
   UrlPolicy _buildPolicy() =>
       widget.policy?.withReelPolicy(widget.settings.reelPolicy.value) ??
@@ -136,8 +164,6 @@ class _BrowserScreenState extends State<BrowserScreen>
   String? _guardSource;
 
   String _currentUrl = '';
-  bool _isLoading = true;
-  double _progress = 0;
   FailureKind? _failure;
   String? _failureDetail;
 
@@ -166,24 +192,20 @@ class _BrowserScreenState extends State<BrowserScreen>
     widget.settings.reelPolicy.addListener(_onReelPolicyChanged);
     _transitionController = AnimationController(
       vsync: this,
-      duration: _skeletonDurationFast,
-      value: 1,
-    )..addStatusListener(_onTransitionStatus);
+      duration: _fastTiming.slideIn,
+    );
     unawaited(_loadGuardScript());
   }
 
   @override
   void dispose() {
     widget.settings.reelPolicy.removeListener(_onReelPolicyChanged);
+    _transitionToken++;
+    _holdTimer?.cancel();
     _transitionController.dispose();
+    _transitionDirection.dispose();
+    _loadProgress.dispose();
     super.dispose();
-  }
-
-  /// Returns to the resting state once a slide finishes, dropping the transform.
-  void _onTransitionStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && mounted) {
-      setState(() => _transitionDirection = DmTransition.none);
-    }
   }
 
   /// Plays the inbox <-> conversation slide when the URL levels change.
@@ -191,6 +213,10 @@ class _BrowserScreenState extends State<BrowserScreen>
   /// Cosmetic and best effort (AGENTS.md §2.7). A disabled setting, a reduce-
   /// motion request, or an ambiguous signal simply means no animation; the URL
   /// policy is what actually decides navigation.
+  ///
+  /// Deliberately does not call `setState`: a transition starts at the moment
+  /// Instagram swaps pages, and rebuilding the WebView then is the worst time.
+  /// The overlay listens to [_transitionDirection] instead.
   void _playTransition(DmTransition direction) {
     if (direction == DmTransition.none || !mounted) return;
     if (!widget.settings.animationsEnabled.value) return;
@@ -198,25 +224,84 @@ class _BrowserScreenState extends State<BrowserScreen>
 
     final DateTime now = DateTime.now();
     if (_lastTransitionAt != null &&
+        _lastTransitionDirection == direction &&
         now.difference(_lastTransitionAt!) <
             const Duration(milliseconds: 300)) {
       return;
     }
     _lastTransitionAt = now;
+    _lastTransitionDirection = direction;
 
     // Entering a conversation (forward) is slow on the first open of a session —
     // the thread really loads — and fast after that. Leaving (back) is always
-    // fast, because the inbox is already in memory. Both run on the one
-    // controller.
+    // fast, because the inbox is already in memory.
     final bool forward = direction == DmTransition.forward;
-    _transitionController.duration = forward && !_conversationOpenedOnce
-        ? _skeletonDuration
-        : _skeletonDurationFast;
+    final _TransitionTiming timing = forward && !_conversationOpenedOnce
+        ? _firstTiming
+        : _fastTiming;
     if (forward) {
       _conversationOpenedOnce = true;
     }
-    setState(() => _transitionDirection = direction);
-    _transitionController.forward(from: 0);
+
+    final int token = ++_transitionToken;
+    _holdTimer?.cancel();
+    _transitionController.stop();
+    // Park at progress 0 before switching the direction, so the next frame
+    // paints the new skeleton off-screen. Without this, a new transition caught
+    // mid-hold would flash the skeleton at rest for one frame.
+    _transitionController.value = 0;
+    _transitionDirection.value = direction;
+    // A same-direction restart does not change the notifier, so make sure a
+    // frame exists for the post-frame callback below.
+    SchedulerBinding.instance.scheduleFrame();
+
+    // Let the WebView's first paint after the swap land before the slide starts.
+    // The overlay is fully off-screen at progress 0, so this frame is invisible;
+    // it just avoids colliding with Instagram's busiest frame.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || token != _transitionToken) return;
+      unawaited(_runSlideIn(token, timing));
+    });
+  }
+
+  /// Slides the skeleton in, then parks the controller for the hold.
+  Future<void> _runSlideIn(int token, _TransitionTiming timing) async {
+    _transitionController.value = 0;
+    try {
+      await _transitionController
+          .animateTo(
+            DmTransitionOverlay.slideInEnd,
+            duration: timing.slideIn,
+            curve: Curves.linear,
+          )
+          .orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!mounted || token != _transitionToken) return;
+
+    // No ticker runs during the hold. The skeleton is a static layer, so the
+    // last presented frame stays on screen while the WebView settles.
+    _holdTimer = Timer(timing.hold, () {
+      if (!mounted || token != _transitionToken) return;
+      unawaited(_runFadeOut(token, timing));
+    });
+  }
+
+  /// Fades the parked skeleton out to reveal the loaded page.
+  Future<void> _runFadeOut(int token, _TransitionTiming timing) async {
+    // Jump to the start of the fade. The skeleton is at rest and fully opaque at
+    // both the slide-in end and the hold end, so this jump is invisible.
+    _transitionController.value = DmTransitionOverlay.holdEnd;
+    try {
+      await _transitionController
+          .animateTo(1.0, duration: timing.fadeOut, curve: Curves.linear)
+          .orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!mounted || token != _transitionToken) return;
+    _transitionDirection.value = DmTransition.none;
   }
 
   /// Applies a reels-preference change.
@@ -455,20 +540,19 @@ class _BrowserScreenState extends State<BrowserScreen>
     InAppWebViewController controller,
     WebUri? url,
   ) async {
+    if (!mounted) return;
+
+    _loadProgress.value = null;
     final String value = url?.toString() ?? '';
     final String previous = _currentUrl;
     _currentUrl = value;
-    if (mounted) {
-      setState(() {
-        _isLoading = false;
-        _progress = 1;
-        _failure = null;
-        _failureDetail = null;
-        // A completed navigation means any overlay from the previous page is
-        // gone with the document.
-        _reelOpen = false;
-      });
-    }
+    setState(() {
+      _failure = null;
+      _failureDetail = null;
+      // A completed navigation means any overlay from the previous page is
+      // gone with the document.
+      _reelOpen = false;
+    });
 
     // Last-resort guard: if a forbidden page somehow rendered, leave it.
     if (value.isEmpty) return;
@@ -509,12 +593,15 @@ class _BrowserScreenState extends State<BrowserScreen>
     }
   }
 
+  /// Updates the 2dp app-bar bar without rebuilding the screen.
+  ///
+  /// A full `setState` here rebuilt the `InAppWebView` and its settings on every
+  /// progress event, exactly while the first thread was loading. A determinate
+  /// bar also avoids the continuous animation of the old indeterminate branch
+  /// (PROGRESS.md §19).
   void _onProgressChanged(InAppWebViewController controller, int progress) {
     if (!mounted) return;
-    setState(() {
-      _progress = (progress / 100).clamp(0, 1);
-      _isLoading = progress < 100;
-    });
+    _loadProgress.value = (progress / 100).clamp(0, 1);
   }
 
   void _onReceivedError(
@@ -523,13 +610,12 @@ class _BrowserScreenState extends State<BrowserScreen>
     WebResourceError error,
   ) {
     if (request.isForMainFrame != true) return;
-    if (mounted) {
-      setState(() {
-        _failure = FailureKind.network;
-        _failureDetail = error.description;
-        _isLoading = false;
-      });
-    }
+    if (!mounted) return;
+    _loadProgress.value = null;
+    setState(() {
+      _failure = FailureKind.network;
+      _failureDetail = error.description;
+    });
   }
 
   void _onReceivedHttpError(
@@ -540,13 +626,12 @@ class _BrowserScreenState extends State<BrowserScreen>
     if (request.isForMainFrame != true) return;
     final int? status = response.statusCode;
     if (status == null || status < 500) return;
-    if (mounted) {
-      setState(() {
-        _failure = FailureKind.server;
-        _failureDetail = 'HTTP $status';
-        _isLoading = false;
-      });
-    }
+    if (!mounted) return;
+    _loadProgress.value = null;
+    setState(() {
+      _failure = FailureKind.server;
+      _failureDetail = 'HTTP $status';
+    });
   }
 
   // ------------------------------------------------------------------ actions
@@ -678,10 +763,10 @@ class _BrowserScreenState extends State<BrowserScreen>
   }
 
   void _retry() {
+    _loadProgress.value = 0.0;
     setState(() {
       _failure = null;
       _failureDetail = null;
-      _isLoading = true;
     });
     final InAppWebViewController? controller = _controller;
     if (controller == null) {
@@ -763,16 +848,13 @@ class _BrowserScreenState extends State<BrowserScreen>
     }
   }
 
-  /// The centered app title.
+  /// The centered app wordmark.
   ///
-  /// The debug screen is no longer advertised as a header button; in debug
-  /// builds it stays reachable with a long press on the title.
+  /// The debug screen is not advertised as a header button; in debug builds it
+  /// stays reachable with a long press on the wordmark.
   Widget _buildTitle() {
-    const Text title = Text('Minimal Instagram');
-    if (!kDebugMode) return title;
-    return GestureDetector(
-      onLongPress: () => unawaited(_openDebug()),
-      child: title,
+    return AppWordmark(
+      onLongPress: kDebugMode ? () => unawaited(_openDebug()) : null,
     );
   }
 
@@ -811,12 +893,17 @@ class _BrowserScreenState extends State<BrowserScreen>
           ],
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(2),
-            child: _isLoading
-                ? LinearProgressIndicator(
-                    value: _progress > 0 && _progress < 1 ? _progress : null,
-                    minHeight: 2,
-                  )
-                : const SizedBox(height: 2),
+            child: ValueListenableBuilder<double?>(
+              valueListenable: _loadProgress,
+              builder: (BuildContext context, double? value, Widget? child) {
+                if (value == null || value <= 0) {
+                  return const SizedBox(height: 2);
+                }
+                // Determinate on purpose: an indeterminate bar animates every
+                // frame over the platform view (PROGRESS.md §19).
+                return LinearProgressIndicator(value: value, minHeight: 2);
+              },
+            ),
           ),
         ),
         body: Stack(
@@ -828,7 +915,7 @@ class _BrowserScreenState extends State<BrowserScreen>
                     (widget.startUrl ?? AppConfig.startUrl).toString(),
                   ),
                 ),
-                initialSettings: buildWebViewSettings(),
+                initialSettings: _webViewSettings,
                 initialUserScripts: UnmodifiableListView<UserScript>(
                   <UserScript>[
                     UserScript(
@@ -864,16 +951,44 @@ class _BrowserScreenState extends State<BrowserScreen>
                 child: _ReelBanner(onClose: () => unawaited(_closeReel())),
               ),
             // Topmost: the cosmetic slide curtain. A sibling of the WebView, so
-            // it never touches the platform view's render tree.
-            DmTransitionOverlay(
-              animation: _transitionController,
-              direction: _transitionDirection,
+            // it never touches the platform view's render tree. Only this
+            // subtree rebuilds when the direction changes; the WebView does not.
+            ValueListenableBuilder<DmTransition>(
+              valueListenable: _transitionDirection,
+              builder:
+                  (
+                    BuildContext context,
+                    DmTransition direction,
+                    Widget? child,
+                  ) {
+                    return DmTransitionOverlay(
+                      animation: _transitionController,
+                      direction: direction,
+                    );
+                  },
             ),
           ],
         ),
       ),
     );
   }
+}
+
+/// The three legs of one slide.
+///
+/// [slideIn] and [fadeOut] are animation durations; [hold] is a plain timer,
+/// which is what lets the controller be parked (and Flutter be idle) between
+/// them.
+class _TransitionTiming {
+  const _TransitionTiming({
+    required this.slideIn,
+    required this.hold,
+    required this.fadeOut,
+  });
+
+  final Duration slideIn;
+  final Duration hold;
+  final Duration fadeOut;
 }
 
 /// The focus-mode banner shown over a single reel.

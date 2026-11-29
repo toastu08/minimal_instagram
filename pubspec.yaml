@@ -75,6 +75,9 @@ flutter:
   assets:
     - assets/js/
     - assets/css/
+    # The app-bar wordmark. Cropped from the source art and pre-scaled to
+    # roughly 3.4x its 40dp render height; the source PNG never ships.
+    - assets/images/
     # Fixtures for the automated on-device tests (AGENTS.md §6). Flutter lists
     # files per directory, so each fixture directory needs its own entry. They
     # also ship in a release build; they are a few KB of static HTML and are

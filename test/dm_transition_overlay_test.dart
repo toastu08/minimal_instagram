@@ -3,8 +3,8 @@
 // The overlay is Flutter-only and sits on top of the WebView, so it is tested in
 // isolation. The geometry lives in pure static helpers, asserted directly; the
 // widget tests confirm the idle state renders nothing, forward shows the
-// conversation skeleton, back shows the inbox skeleton, and everything is
-// pointer-transparent.
+// conversation skeleton, back shows the inbox skeleton, everything is
+// pointer-transparent, and the expensive per-frame effects stay out.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -101,7 +101,29 @@ void main() {
 
       expect(find.byType(ConversationSkeleton), findsOneWidget);
       expect(find.byType(InboxSkeleton), findsNothing);
-      expect(find.byType(ShaderMask), findsOneWidget);
+      // The shimmer and its full-screen ShaderMask were removed on purpose:
+      // they repainted the whole skeleton every frame over the platform view.
+      expect(
+        find.descendant(
+          of: find.byType(DmTransitionOverlay),
+          matching: find.byType(ShaderMask),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(DmTransitionOverlay),
+          matching: find.byType(Opacity),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(DmTransitionOverlay),
+          matching: find.byType(RepaintBoundary),
+        ),
+        findsWidgets,
+      );
       expect(
         tester
             .widget<IgnorePointer>(
@@ -110,10 +132,6 @@ void main() {
             .ignoring,
         isTrue,
       );
-
-      // Unmount so the skeleton's repeating shimmer controller is disposed before
-      // the test framework checks for stray tickers.
-      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
@@ -124,7 +142,13 @@ void main() {
 
     expect(find.byType(InboxSkeleton), findsOneWidget);
     expect(find.byType(ConversationSkeleton), findsNothing);
-    expect(find.byType(ShaderMask), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(DmTransitionOverlay),
+        matching: find.byType(ShaderMask),
+      ),
+      findsNothing,
+    );
     expect(
       tester
           .widget<IgnorePointer>(
@@ -133,7 +157,5 @@ void main() {
           .ignoring,
       isTrue,
     );
-
-    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -51,9 +51,9 @@ The app has exactly three user-facing surfaces plus one developer-only surface.
 
 A full-screen WebView with a thin app bar above it.
 
-- **App bar**: a black bar with a back button on the left, "Minimal Instagram"
+- **App bar**: a black bar with a back button on the left, the app wordmark
   centered, and settings on the right. The debug screen (debug builds only) is
-  reached by long-pressing the title; there is no reload or debug button.
+  reached by long-pressing the wordmark; there is no reload or debug button.
 - **Settings** (bottom sheet): reels behavior, clear session, About/version.
 - The WebView fills the rest of the screen. Instagram's own navigation bars are
   hidden by the sanitizer, so the app bar is the only chrome the user sees.
@@ -84,7 +84,7 @@ the user or the session is.
 
 ### 3.3 Debug info (debug builds only)
 
-Reached by long-pressing the app title.
+Reached by long-pressing the app wordmark in debug builds.
 
 - Current URL and last 200 guard decisions
 - Sanitizer report: how many nodes each rule matched in the last pass
@@ -112,6 +112,18 @@ hard cut. The app adds one short cosmetic motion over that cut:
 The direction comes from the URL path only — inbox-level `/direct/inbox` and
 `/direct/requests`, thread-level `/direct/t/<id>` — through
 `lib/navigation/dm_transition.dart`. Query strings and fragments are ignored.
+
+The skeleton is a **static picture**, not a shimmer. It is built once, cached in
+a repaint boundary, and only translated and faded. That is a deliberate
+performance feature, not a visual detail: Flutter's Android platform-view path
+pays a synchronization cost on every frame in which Flutter content animates
+above the WebView, and the old full-screen `ShaderMask` forced an extra offscreen
+pass on every one of those frames. The shimmer was removed in the 2026-11-29
+performance pass; the fade remains, so its `Opacity` pass is the only deliberate
+offscreen cost, limited to the last quarter of the timeline. The hold between the
+slide and the fade is also tick-free — the animation controller is parked — so
+the WebView gets the phone to itself while the page settles. See `PROGRESS.md`
+§19.
 
 This is **cosmetic and best effort**, like the sanitizer (AGENTS.md §2.7). It
 never decides navigation, never blocks input, and a missing or ambiguous signal
@@ -463,12 +475,33 @@ driven by an integration test.
 
 A cosmetic motion between the inbox and a conversation so the WebView's hard
 `pushState` cut feels alive. Entering a conversation slides in a "loading"
-skeleton and fades it out; leaving it keeps a plain slide. Direction is derived
-from the URL; the route policy is unchanged.
+skeleton and fades it out; leaving it slides in a matching "loading" inbox
+skeleton. Direction is derived from the URL; the route policy is unchanged.
 
-**Acceptance:** manual checklist §10.6 passes; `flutter analyze` and `flutter
-test` clean; the animation is suppressed by the setting and by the system
-reduce-motion flag; no new dependency is added.
+2026-11-29 performance pass (**an optimization feature, not a bug fix**): the
+skeleton became static (the shimmer was removed), the hold became tick-free, and
+load progress no longer rebuilds the WebView. The fade is retained. See
+`PROGRESS.md` §19.
+
+**Acceptance:** manual checklist §10.6 passes; `flutter analyze`, `flutter test`
+and `flutter test integration_test` clean; the animation is suppressed by the
+setting and by the system reduce-motion flag; no new dependency is added; the
+skeleton contains no `ShaderMask` or repeating ticker, and the motion is judged
+on a **profile** build (a debug build is not a fair smoothness test).
+
+### M9 — Header refinement
+
+The app bar is the only native chrome the user sees, so it must read as a native
+app bar rather than a window onto Instagram. The first pass landed on 2026-11-25:
+a black bar with the title centered, a back button on the left and settings on
+the right, with the debug screen moved to a title long-press. On 2026-11-29 the
+text title was replaced by the supplied wordmark art: `assets/images/wordmark.png`
+rendered 40dp tall, with the debug long-press moved onto the image.
+
+**Acceptance:** `flutter analyze` and `flutter test` clean; the wordmark renders
+centered and sharp on the emulator; screen readers still announce "Minimal
+Instagram"; in debug builds a long press on the wordmark opens the debug screen,
+and release builds attach no gesture.
 
 ---
 
@@ -575,10 +608,16 @@ reload backstop.
 
 - [ ] Opening a conversation slides in a dark "loading" skeleton, holds it, then fades it out
 - [ ] Going back to the inbox slides in a dark "loading" inbox skeleton, then fades it out
+- [ ] The skeleton is a still picture (no shimmer); it slides, holds, fades
 - [ ] Reloading a page does not play the transition
 - [ ] Settings → Motion → Slide transitions off makes both directions instant
 - [ ] With the phone's "remove animations" setting on, both are instant
 - [ ] The transition never blocks a tap and never leaves the page offset
+- [ ] In a profile build, opening and closing a conversation stays smooth
+
+The performance pass (2026-11-29) must be judged with `flutter run --profile` or
+a profile APK. A debug build runs Dart through the JIT and is not a fair
+smoothness test.
 
 ---
 

@@ -3,22 +3,16 @@
 State of the project for whoever picks this up next. Read this first, then
 `SPEC.md` for intended behavior and `AGENTS.md` for rules.
 
-**Last updated:** 2026-11-25
-**Current milestone:** M8 complete. Every milestone in `SPEC.md` §9 is delivered:
-M0–M8, with B1 (sign-in from a signed-out state, §15) fixed and verified on
-device.
-**Next action:** walk `SPEC.md` §10.6 on the emulator and tune the motion to
-taste. The animation is a first pass (see §17); durations, distance and curve are
-expected to change after seeing it on a real screen. Before a release, also walk
-the rest of §10 on real Instagram — the fixture tests (§16) prove the wiring, not
-Instagram's current DOM. The two open checklist items remain post-from-DM
-(untested: the test thread has no post) and a simulated session expiry.
-
-**Header polish (2026-11-25):** the app bar is now black with "Minimal
-Instagram" centered, a back button on the left and settings on the right. The
-reload and debug buttons are gone. The debug screen is reached by long-pressing
-the title in debug builds only (see `SPEC.md` §3.3); `_openDebug` in
-`lib/webview/browser_screen.dart` is still the entry point.
+**Last updated:** 2026-11-29
+**Current milestone:** M9 (header refinement) in progress; M8's performance pass
+is implemented and awaiting the S23 profile check. M0–M8 are delivered, with B1
+(sign-in from a signed-out state, §15) fixed and verified on device.
+**Next action:** verify the M8 motion performance pass on the S23 with a profile
+build (§19), then finish the S23 checklist in `SPEC.md` §10.6. The wordmark
+header landed 2026-11-29 — the text title is replaced by
+`assets/images/wordmark.png`, and the debug long-press moved onto the image (see
+§18). Still open from earlier work: the rest of §10 on real Instagram, post-from-
+DM (untested) and a simulated session expiry.
 
 > **Bugs are expected.** A green test suite and a walked checklist only cover the
 > paths someone actually exercised. A change that passes its own milestone can
@@ -39,7 +33,8 @@ the title in debug builds only (see `SPEC.md` §3.3); `_openDebug` in
 | M5 Single-item focus | **Done** | Reel guard and Mode B verified on device; post-from-DM path untested (no post in the test thread). See §11 |
 | M6 Settings/debug | **Done** | Persisted reels toggle, version, release manifest, release smoke test. See §14 |
 | M7 Regression tests | **Done** | Fixture site + 8 on-device integration tests. See §16 |
-| M8 Motion | **Done (first pass)** | Cosmetic inbox↔thread slide, setting + reduce-motion. See §17 |
+| M8 Motion | **Done (performance pass; S23 check pending)** | Static skeleton, tick-free hold, notifier isolation; fade retained. See §17 and §19 |
+| M9 Header refinement | **Started** | Black bar + centered wordmark + back/settings; debug via wordmark long-press. See §18 |
 
 **Open bugs:** none. B1 (§15) was fixed and verified on device on 2026-11-23.
 
@@ -1086,6 +1081,12 @@ that is not worth a second build configuration today.
 
 ## 17. M8 delivery notes — motion (2026-11-24)
 
+> **2026-11-29 performance pass (an optimization feature, not a bug fix).** The
+> shimmer and its full-screen `ShaderMask` were removed; the skeleton is now a
+> static cached layer, the hold is tick-free, and load progress no longer
+> rebuilds the WebView. The fade is retained. See §19. The shimmer/fade numbers
+> below describe the first pass and are kept as history.
+
 ### Why it was needed
 
 On device (2026-11-24) the inbox → conversation change was confirmed to be an
@@ -1108,12 +1109,12 @@ guarantee (AGENTS.md §2.7).
 | --- | --- |
 | `lib/navigation/dm_transition.dart` | pure `classifyDmTransition(from, to)` → `forward` / `back` / `none` |
 | `lib/ui/common/dm_transition_overlay.dart` | pointer-transparent shell: forward = conversation skeleton, back = inbox skeleton |
-| `lib/ui/common/loading_skeleton.dart` | shared shimmer frame + the conversation and inbox skeleton layouts |
+| `lib/ui/common/loading_skeleton.dart` | static frame + the conversation and inbox skeleton layouts |
 | `lib/core/settings/app_settings.dart` | persisted `animationsEnabled` (`animations_enabled`), default on |
 | `lib/ui/settings/settings_sheet.dart` | Motion → "Slide transitions" switch |
 | `lib/webview/browser_screen.dart` | trigger in visited-history and load-stop; `AnimationController`; reduce-motion guard |
 | `test/dm_transition_test.dart` | forward / back / none sets + a drift test against `UrlPolicy` |
-| `test/dm_transition_overlay_test.dart` | timeline geometry (slide/opacity), both skeletons, pointer transparency |
+| `test/dm_transition_overlay_test.dart` | timeline geometry (slide/opacity), both skeletons, pointer transparency, no per-frame shader mask |
 | `test/app_settings_test.dart` | animations default, persistence, notification |
 | `test/settings_sheet_test.dart` | the Motion control and its notifier |
 
@@ -1124,17 +1125,18 @@ guarantee (AGENTS.md §2.7).
    compare it with the new one through `classifyDmTransition`, and call
    `_playTransition`.
 2. `_playTransition` is gated by the setting, by
-   `MediaQuery.disableAnimations`, and by a 300 ms debounce (a full load can
-   surface through both callbacks).
+   `MediaQuery.disableAnimations`, and by a direction-aware 300 ms debounce (a
+   full load can surface through both callbacks; a rapid back may interrupt a
+   forward).
 3. The body `Stack` gains a topmost `DmTransitionOverlay` **sibling** (never an
    ancestor of the WebView). It is pointer-transparent and renders nothing when
    idle. Entering a conversation (`forward`) slides in the conversation skeleton
-   (gray chat bubbles with a sweeping shimmer) from the right; leaving (`back`)
-   slides in the inbox skeleton (notes circles over conversation rows) from the
-   left. Both hold a beat and fade out. The first forward of a session uses the
-   slower ~750 ms timeline because the thread really loads; every other move —
-   later forwards and all backs — uses a fast ~300 ms timeline because the
-   WebView swaps instantly.
+   (static gray chat bubbles) from the right; leaving (`back`) slides in the
+   inbox skeleton (notes circles over conversation rows) from the left. Both
+   hold a beat and fade out. The first forward of a session uses the slower
+   ~750 ms timeline because the thread really loads; every other move — later
+   forwards and all backs — uses a fast ~300 ms timeline because the WebView
+   swaps instantly.
 4. Reloads, cold starts, refused URLs, post pages and login pages all classify as
    `none`, so they never animate. `isReload` is also filtered on the history path.
 
@@ -1144,10 +1146,11 @@ guarantee (AGENTS.md §2.7).
   skeleton timeline is ~750 ms on the first open of a session and ~300 ms after
   that; the backward inbox skeleton is always ~300 ms. Slide-in is ~32%, hold
   ~43% and fade-out ~25% of whichever total (split at
-  `dm_transition_overlay.dart`'s `_slideInEnd`/`_holdEnd`). The shimmer sweep
-  repeats at 1100 ms. All are single constants, easy to tweak after seeing them
-  on the emulator. Both skeleton layouts are generated to overfill the screen
-  so they read as a full page, not a half screen with an imagined keyboard.
+  `dm_transition_overlay.dart`'s `slideInEnd`/`holdEnd`). The first-pass shimmer
+  swept every 1100 ms; it was removed on 2026-11-29 (§19). All durations are
+  single constants, easy to tweak after seeing them on the emulator. Both
+  skeleton layouts are generated to overfill the screen so they read as a full
+  page, not a half screen with an imagined keyboard.
 - The WebView is **never moved**. Translating the native platform view was the
   first attempt and it broke navigation (see §15 B2), so the motion is drawn as
   Flutter-only content over it. That is the safe, permanent shape, not a fallback.
@@ -1157,13 +1160,16 @@ guarantee (AGENTS.md §2.7).
 - The motion is cosmetic. It decides nothing and blocks no input; a missing
   signal just means a hard cut, exactly as before.
 
-### Verification
+### Verification (first pass, 2026-11-24)
 
-`flutter analyze` clean; `flutter test` green (130 tests). On device, confirmed
-via CDP that tapping a conversation lands on `/direct/t/<id>/` and **stays** (no
-bounce), and that the app-bar back returns to `/direct/inbox/` with no guard
-decisions logged. The skeleton animation itself still needs a human eye against
-`SPEC.md` §10.6.
+`flutter analyze` clean; `flutter test` green (130 tests at the time). On device,
+confirmed via CDP that tapping a conversation lands on `/direct/t/<id>/` and
+**stays** (no bounce), and that the app-bar back returns to `/direct/inbox/` with
+no guard decisions logged. The skeleton animation itself still needed a human eye
+against `SPEC.md` §10.6.
+
+The 2026-11-29 performance pass supersedes the rendering details above; see §19
+for its verification. The behavioral checks in this section still hold.
 
 ### Verify M8
 
@@ -1172,3 +1178,174 @@ flutter analyze
 flutter test
 flutter run -d emulator-5554   # then walk SPEC §10.6
 ```
+
+---
+
+## 18. M9 delivery notes — header refinement (in progress)
+
+The app bar is the only native chrome the user sees, so it must read as a native
+app bar rather than a window onto Instagram. Two passes have landed; the text
+title is now the supplied wordmark art.
+
+### First pass — text title (2026-11-25)
+
+- Black app bar (`backgroundColor: Colors.black`, `surfaceTintColor:
+  Colors.transparent` so Material 3 does not tint it), status bar black with
+  light icons.
+- "Minimal Instagram" centered (`centerTitle: true`); back button left; settings
+  right.
+- Reload and debug buttons removed. The debug screen is reached by long-pressing
+  the title in debug builds only; `_openDebug` in
+  `lib/webview/browser_screen.dart` is still the entry point (see `SPEC.md`
+  §3.3).
+
+### Second pass — wordmark image (2026-11-29)
+
+- The centered text title is replaced by the supplied wordmark art, rendered by
+  the new `AppWordmark` widget (`lib/ui/common/app_wordmark.dart`) at 40dp tall
+  with `FilterQuality.high`. The standard 56dp app bar keeps 8dp above and
+  below.
+- The asset is `assets/images/wordmark.png`, declared in `pubspec.yaml`. It was
+  cropped from the source `header.png` (1920×1080) at `(303,310)–(1693,798)` and
+  pre-scaled with LANCZOS to 385×135 — roughly 3.4× the rendered size, so it stays
+  sharp on high-density screens without decoding a 2.7 MB bitmap. The source art
+  stays in the repo root, untracked and **not** declared, so it never ships.
+- The wordmark keeps the semantic label "Minimal Instagram" for screen readers.
+  An `errorBuilder` falls back to the text title if the asset ever fails to
+  load, so a broken image cannot leave an empty header.
+- The debug long-press moved from the text to the image and is still attached
+  only in debug builds. The widget also declares the asset's aspect ratio
+  explicitly, so the title does not start at zero width while the image decodes.
+
+### Verification
+
+- `flutter analyze`: no issues.
+- `flutter test`: 134 tests pass, including the new `test/app_wordmark_test.dart`
+  (image + semantics, long-press fires, tap does not, asset ships as a PNG).
+- On-device check on `emulator-5554` (2026-11-29): the wordmark renders at
+  exactly 40dp in the center of the 56dp bar (measured 300×105 physical pixels
+  at 420dpi), black art blends into the black bar, and a long press opens the
+  Debug screen. The art's thin scanlines still read lighter than a solid glyph;
+  that is the source design, not a rendering fault. `AppWordmark.height` is the
+  one knob if it should grow again.
+
+### Files touched
+
+- `lib/ui/common/app_wordmark.dart` (new)
+- `lib/webview/browser_screen.dart` (`_buildTitle`, import)
+- `assets/images/wordmark.png` (new)
+- `pubspec.yaml` (asset directory)
+- `test/app_wordmark_test.dart` (new)
+- `SPEC.md`, `MENTAL_MAP.md`, this file (docs)
+
+---
+
+## 19. M8 motion performance optimization (feature, 2026-11-29)
+
+This is an **optimization feature**, not a bug entry. It changes how the motion
+is rendered, not what the app promises: the route policy, the direction
+classification and the settings behave exactly as before. It was tracked here
+rather than in §15 because the original behavior was not unintended.
+
+### Why it was reported
+
+The inbox <-> conversation slides felt laggy on the emulator and on a Samsung
+S23. The first S23 run was a `flutter run` **debug** build, which is not a fair
+smoothness test; a later `--profile` probe still showed the problem, so debug
+overhead alone was not the cause. The emulator's GPU is not a reliable release
+benchmark, so the real target is the phone.
+
+### What was expensive
+
+- `loading_skeleton.dart` ran a repeating 1100 ms shimmer through a full-screen
+  `ShaderMask`, rebuilding the shader and repainting the skeleton every frame.
+- The fade's `Opacity` added a second full-screen offscreen pass for the last
+  25% of the timeline.
+- `_transitionController` ran through the whole timeline, including the ~43%
+  hold, so Flutter kept producing animated frames while the skeleton was still.
+- `_onProgressChanged` called `setState` on the whole screen for every progress
+  event. That rebuilt the `InAppWebView`, its `initialUserScripts` and
+  `buildWebViewSettings()` exactly while the first thread was loading.
+- The progress bar passed `value: null` at 0/100%, making it indeterminate (a
+  continuous Flutter animation) instead of determinate.
+- Flutter's Android hybrid-composition path has a known per-frame
+  synchronization cost whenever Flutter content animates above a platform view
+  (`flutter/flutter#167547`). That cost cannot be removed from Dart; the fix is
+  to reduce the number of animated frames and the work in each frame.
+
+### What changed
+
+- `lib/ui/common/loading_skeleton.dart`: the shimmer, `ShaderMask`,
+  `_SlideGradientTransform` and the repeating controller are gone. The skeleton
+  is a static `ColoredBox` plus shapes.
+- `lib/ui/common/dm_transition_overlay.dart`: `DmTransitionOverlay` is now a
+  `StatelessWidget`. The skeleton is built once inside a `RepaintBoundary`; an
+  `AnimatedBuilder` with a stable child only updates a `FractionalTranslation`
+  and the fade's `Opacity`. No `ShaderMask`.
+- `lib/webview/browser_screen.dart`:
+  - the timeline is split into slide-in -> hold -> fade; the controller is
+    parked during the hold (`animateTo(slideInEnd)` -> `Timer` -> jump to
+    `holdEnd` -> `animateTo(1.0)`), so the hold produces no Flutter frames;
+  - a one-frame post-frame defer lets the WebView's first paint after
+    `pushState` land first;
+  - the transition direction and load progress live in `ValueNotifier`s, so
+    starting/ending a slide and progress updates do not rebuild the WebView;
+  - `buildWebViewSettings()` is memoized;
+  - the 300 ms debounce is direction-aware: same-direction duplicates are still
+    absorbed, but a rapid back can interrupt a forward.
+- The **fade is retained** by product decision on 2026-11-29. It is the only
+  deliberate full-screen offscreen pass left, limited to the last 25% of the
+  timeline (188 ms first / 75 ms fast). If the phone still janks in profile
+  mode, the next step is a slide-out exit; the geometry is isolated, so that is
+  a small change.
+
+### Expected effect
+
+- Animated frames: the first forward was 750 ms of animation; it is now 240 ms
+  slide-in + 188 ms fade = 428 ms, with 322 ms of no frames. Fast moves were
+  300 ms; they are now 96 ms + 75 ms = 171 ms, with 129 ms of no frames.
+- The shimmer's per-frame full-screen repaint and shader mask are gone.
+- The fade reuses the cached skeleton layer; only the last quarter pays an
+  `Opacity` pass.
+- Progress updates repaint a 2dp bar instead of rebuilding the screen and the
+  WebView.
+
+### Verification
+
+- `flutter analyze`: clean.
+- `flutter test`: 134 tests pass.
+- `flutter test integration_test -d emulator-5554`: 8 tests pass.
+- `test/dm_transition_overlay_test.dart` asserts no `ShaderMask`, a single
+  `Opacity`, a `RepaintBoundary`, and pointer transparency.
+- A debug fixture recording (during the integration test) shows the static
+  skeleton rendering over the thread with no shimmer: the shapes are a still
+  picture. The test harness does not drive the app's real-time frame loop to
+  completion, so that recording cannot judge smoothness.
+- The profile app on the emulator was signed out (the profile install cleared the
+  session), so the real DM motion could not be walked there.
+- **S23 profile verification is the remaining step.** Run
+  `flutter run --profile -d <s23>` or install a profile APK; walk `SPEC.md`
+  §10.6 and record whether the slide and fade are smooth. Do not use a debug
+  build for this judgement.
+
+### Files touched
+
+- `lib/ui/common/loading_skeleton.dart`
+- `lib/ui/common/dm_transition_overlay.dart`
+- `lib/webview/browser_screen.dart`
+- `test/dm_transition_overlay_test.dart`
+- `SPEC.md`, `MENTAL_MAP.md`, this file
+
+### Honest limits
+
+- Flutter's platform-view synchronization cost is engine-level. Every
+  controllable per-frame cost was removed and the animated window was cut by
+  roughly 43%, but 60/120 fps over a hybrid-composition WebView cannot be
+  promised on every device.
+- The fade is still an `Opacity` saveLayer. It is the next thing to remove if
+  the phone still stutters.
+- Texture-layer composition (`useHybridComposition: false`) would make overlays
+  cheap by compositing the WebView as a texture, but it adds a copy per WebView
+  frame and can hurt scrolling. It was not changed here; test it only if needed.
+- The motion remains cosmetic and best effort (AGENTS.md §2.7); `UrlPolicy` is
+  still the only guarantee.
