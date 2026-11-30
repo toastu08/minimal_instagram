@@ -44,6 +44,14 @@ kotlin {
     }
 }
 
+dependencies {
+    // Test-only: unit-tests the pure notification classifier on the JVM. Does
+    // not ship and does not enlarge the app's dependency surface (AGENTS.md
+    // §2.6). Justification: the classifier runs in a background service, so it
+    // cannot be tested from Flutter; a JVM test needs no device.
+    testImplementation("junit:junit:4.13.2")
+}
+
 flutter {
     source = "../.."
 }

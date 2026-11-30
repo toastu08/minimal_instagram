@@ -13,8 +13,16 @@ Direct Messages**. Feed, Reels feed, Explore, Search, Profile, Settings and any
 other Instagram surface are unreachable. Shared reels and posts open as a single
 item, never a scrollable feed.
 
+The app's scope also includes **message notifications** (approved 2026-11-29,
+specified 2026-11-30). They are delivered by local interception: a listener reads
+the notifications Instagram's native app posts and re-posts the useful ones as
+the app's own notifications; see `SPEC.md` §12. This means the app now reads
+notification previews transiently, in memory only — it still never sees
+credentials, never stores messages, and never transmits anything.
+
 The app never sees, stores, or transmits credentials. Login happens inside the
-WebView, in Instagram's own pages.
+WebView, in Instagram's own pages. That boundary also applies to notifications
+unless `SPEC.md` §7 is explicitly amended with a product decision.
 
 Supported platform: **Android** (primary and only tested target). iOS config
 exists but is untested. Desktop/web targets are out of scope and must not be
@@ -30,7 +38,9 @@ bug, regardless of how good the reason sounds.
 1. **All navigation decisions go through `UrlPolicy`.**
    No `if (url.contains(...))` scattered elsewhere. No exceptions in UI code.
    If a URL needs a new rule, add it to `UrlPolicy` and to the route table in
-   `SPEC.md`.
+   `SPEC.md`. This includes notification tap-through: a notification may open the
+   inbox or a thread, but the destination must be built by
+   `instagram_routes.dart` and judged by `UrlPolicy` like any other navigation.
 
 2. **Deny by default.** A host or route not explicitly allowed is blocked.
    Never write an allow rule that is a wildcard over `instagram.com/*`.
@@ -42,15 +52,23 @@ bug, regardless of how good the reason sounds.
 4. **Never handle credentials.** Do not read, log, autofill, or inject into
    password fields. Do not add a native login form. The WebView's own session is
    the only auth mechanism. `CookieManager` is used for exactly two things:
-   keeping the session alive and clearing it on user request.
+   keeping the session alive and clearing it on user request. If a notification
+   mechanism appears to need the WebView session or a password, stop and amend
+   this rule and `SPEC.md` §7 first; do not read the session to make
+   notifications work.
 
 5. **No network calls of our own.** No telemetry, no analytics, no crash
-   reporting, no remote config, no "check for updates". The only HTTP traffic in
-   the app is Instagram's.
+   reporting, no remote config, no "check for updates". The only HTTP traffic is
+   Instagram's. The message-notification feature (`SPEC.md` §12) is local
+   interception and makes no network call, so the earlier "notification delivery
+   path" exception is not exercised: no service sends or receives anything.
 
 6. **No third-party dependencies without a written justification** in
    `PROGRESS.md`. The dependency surface is deliberately tiny. A package must
-   earn its place; "it's convenient" is not a justification.
+   earn its place; "it's convenient" is not a justification. A notification SDK
+   or provider is a major addition: its privacy review, backend implications and
+   data policy belong in `SPEC.md` §12 and `PROGRESS.md` before the dependency is
+   added.
 
 7. **The DOM layer is cosmetic; the URL layer is the guarantee.**
    Anything that depends on an Instagram CSS selector must degrade gracefully
@@ -68,6 +86,16 @@ bug, regardless of how good the reason sounds.
    cannot be regulated by `UrlPolicy` at all — it is detected and frozen inside
    the page. `SPEC.md` §5.3 and `PROGRESS.md` must both state this honestly.
 
+9. **Notifications are in scope; delivered by local interception.** The product
+   decision to add message notifications was made on 2026-11-29 and the mechanism
+   was specified on 2026-11-30: a `NotificationListenerService` reads the
+   notifications Instagram's native app posts, suppresses engagement noise, and
+   re-posts messages as the app's notifications. The privacy boundary, filter
+   policy, content modes and acceptance criteria are in `SPEC.md` §12.
+   Notifications must not bypass `UrlPolicy`, and the content shown is a user
+   setting (default sender + preview). Message previews are read transiently in
+   memory and never stored or transmitted.
+
 ---
 
 ## 3. Architecture at a glance
@@ -77,11 +105,13 @@ lib/
   main.dart                     bootstrap: settings load + runApp + platform flags
   app.dart                      MaterialApp, theme, route to the browser screen
   core/config/app_config.dart   constants: user agent, start URL, version
-  core/settings/app_settings.dart persisted reels choice (the only stored state)
+  core/settings/app_settings.dart persisted preferences (reels, motion, notifications)
   core/logging/guard_log.dart   in-memory ring buffer of allow/block decisions
   navigation/
     url_policy.dart             PURE DART. classify(Uri) -> UrlDecision
     instagram_routes.dart       route constants and URL builders
+  notifications/
+    notification_controller.dart Dart side: opt-in, content mode, tap-through target
   webview/
     browser_screen.dart         the WebView host, enforcement wiring, chrome
     webview_settings.dart       the single InAppWebViewSettings factory
@@ -91,6 +121,7 @@ assets/
   js/guard_document_start.js    history patch, anchor + URL-less control blocking
   js/guard_load.js              sanitizer, chrome hide, reel guard, surface backstop
   test_site/                    fake Instagram pages for automated tests
+android/app/src/main/kotlin/... the interception service, classifier, channel
 ```
 
 Rules that follow from this layout:
@@ -105,6 +136,12 @@ Rules that follow from this layout:
 - There is no `reel_link.dart`. The M0 spike proved the in-DM reel viewer has no
   URL and exposes no permalink, so pinning a shortcode is impossible. Do not
   reintroduce shortcode parsing without new evidence.
+- Notifications are in scope and specified (`SPEC.md` §12): local interception of
+  Instagram's own notifications. The `lib/notifications/` tree holds the Dart
+  side (opt-in, content mode); the interception itself is native
+  (`NotificationInterceptorService` and a pure classifier). Notification
+  tap-through must go through `instagram_routes.dart` and `UrlPolicy`, and the
+  privacy boundaries in §2 still apply. No backend or push SDK is used.
 
 ---
 
@@ -170,6 +207,9 @@ Rules:
   through `UrlPolicy.fixtureSite`; never add its host to the default policy.
 - A manual test checklist lives in `SPEC.md`. Do not mark a milestone done
   without walking it.
+- Notification work must add its own test coverage and a `SPEC.md` §10 checklist
+  before implementation. Nothing in the current suite covers a notification
+  service, permission flow, background delivery or tap-through.
 
 ### Bugs are expected
 
@@ -212,7 +252,6 @@ what to do next.
 
 ## 8. Out of scope — do not build
 
-- Push notifications
 - Multiple accounts stored by us, or account switching UI
 - Media download
 - Native rendering of feeds, stories, or reels
@@ -221,7 +260,10 @@ what to do next.
 - Tablet or landscape-specific layouts
 - iOS-specific work until an Android release exists
 
-If a task seems to require one of these, stop and flag it.
+Push notifications were removed from this list on 2026-11-29 and are now in scope,
+specified in `SPEC.md` §12 (local interception). See §2.9.
+
+If a task seems to require one of the remaining items, stop and flag it.
 
 ---
 

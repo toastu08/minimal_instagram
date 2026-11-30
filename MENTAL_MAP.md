@@ -137,7 +137,32 @@ it away when you press "Clear session".
 | The page decorator | The stylesheet and script that cover up Instagram's furniture |
 | The watch log | A rolling list of every door the Doorman allowed or refused |
 | The motion | Gives opening a conversation a brief "still loading" picture and leaving it a short slide, so it stops feeling like an instant jump. The picture is still, which keeps the phone's work light |
+| The listener | A helper that watches Instagram's own notifications, keeps the ones that are real messages or calls, and raises our app's own notification instead. It stays off until you turn it on |
 | The hidden workshop | Debug-only screens, invisible in the version you would install |
+
+---
+
+## How new messages reach you
+
+The app can now tell you about a new message even when it is closed. It does
+this without ever talking to Instagram itself, and without a server of its own.
+
+Instagram's phone app normally pops up a notification for every little thing: a
+message, a "liked your photo", a "started following you", a call. The listener
+watches those, like a doorman at a different door. When a notification is a real
+message (or a call), it hides Instagram's noisy copy and raises our app's own,
+clean notification in its place — showing who wrote and what they wrote, or less,
+depending on the setting you choose. When the notification is just noise, like a
+follow or a like, it quietly hides it.
+
+You tap the notification and the app opens on your messages. Nothing about your
+messages is stored or sent anywhere; the text is read only for the instant it
+takes to show the notification, then forgotten.
+
+One honest catch: this only works if the Instagram app is installed on the same
+phone, because that is where the notifications come from. It is off by default,
+and it needs your permission (a switch in the phone's settings) before it can
+watch anything.
 
 ---
 
@@ -191,6 +216,10 @@ thrown back to the start. That whole family of Instagram sign-in pages is now
 let through, and the route has been walked by hand, from the signed-out screen to
 the messages list, including closing and reopening the app. The engineering notes
 in `PROGRESS.md` record exactly what changed.
+
+The listener (see "How new messages reach you") is being built right now. It is
+not finished and is off by default until it has been tested by hand on a real
+phone.
 
 `PROGRESS.md` has the current status in engineering terms. This document will be
 updated as each piece becomes real, and this section should never be more than

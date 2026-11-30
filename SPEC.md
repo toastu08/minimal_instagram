@@ -23,9 +23,12 @@ store messages, and has no idea what the user's password is.
 - Story viewing (avatars and story rings are hidden)
 - Account creation, account switching, multiple stored sessions
 - Media download or offline caching
-- Push notifications
 - Any Instagram API usage of our own
 - iOS, desktop, or web support
+
+Push notifications were a non-goal through v1 and were added to the roadmap on
+2026-11-29. They are now specified as local notification interception; see §12.
+The remaining non-goals stand.
 
 ---
 
@@ -73,14 +76,16 @@ States the screen must handle:
 ### 3.2 Settings
 
 - **Reels behavior**: `Single reel` (default) or `Block reels`. Changing it takes
-  effect immediately and is remembered across restarts. It is the only setting
-  stored on the device.
+  effect immediately and is remembered across restarts.
+- **Motion**: `Slide transitions` on/off (default on).
+- **Notifications**: the local interception feature (§12) and its content mode
+  (Sender + preview / Sender only / Generic). Off by default.
 - **Clear session**: deletes cookies and site data, then returns to the login page.
 - **About**: version, and a plain statement that this is an unofficial wrapper.
 - **Debug info** (debug builds only): current URL, guard log, sanitizer report.
 
-Settings persist across restarts. Only the reels choice is stored; nothing about
-the user or the session is.
+Settings persist across restarts. Only these small preferences are stored;
+nothing about the user or the session is.
 
 ### 3.3 Debug info (debug builds only)
 
@@ -505,6 +510,21 @@ centered and sharp on the emulator; screen readers still announce "Minimal
 Instagram"; in debug builds a long press on the wordmark opens the debug screen,
 and release builds attach no gesture.
 
+M9 is accepted as of 2026-11-29. UI/UX work is paused and will be revisited
+later; the next feature is push notifications.
+
+### M10 — Push notifications (local interception)
+
+Notify the user when a new Direct Message arrives, without requiring the app to
+be open. The mechanism is local notification interception — the app reads the
+notifications Instagram's native Android app posts, suppresses engagement noise,
+and re-posts messages as its own notifications. The full specification is in
+§12.
+
+**Acceptance:** the §12.7 criteria, the §10.7 manual checklist, and no new
+third-party dependency. `flutter analyze`, `flutter test`, the Kotlin classifier
+tests and `flutter test integration_test` must all be clean.
+
 ---
 
 ## 10. Manual test checklists
@@ -615,11 +635,31 @@ reload backstop.
 - [ ] Settings → Motion → Slide transitions off makes both directions instant
 - [ ] With the phone's "remove animations" setting on, both are instant
 - [ ] The transition never blocks a tap and never leaves the page offset
-- [ ] In a profile build, opening and closing a conversation stays smooth
+- [x] In a profile build, opening and closing a conversation stays smooth
+      (accepted on the S23, 2026-11-29)
 
 The performance pass (2026-11-29) must be judged with `flutter run --profile` or
 a profile APK. A debug build runs Dart through the JIT and is not a fair
-smoothness test.
+smoothness test. The smoothness item above was accepted on the S23; the
+behavioral items remain available for a later full walk.
+
+### 10.7 Notifications (M10)
+
+Requires the Instagram app installed and logged in on the emulator, and a second
+account to trigger activity against the test account.
+
+- [ ] Settings shows a Notifications section, off by default
+- [ ] Enabling it prompts for notification access and opens the system setting
+- [ ] On Android 13+ it also requests `POST_NOTIFICATIONS`
+- [ ] A new DM produces a Minimal Instagram notification showing sender + preview
+- [ ] Content modes Sender only and Generic change the notification as specified
+- [ ] A like / follow / comment produces no Minimal Instagram notification, and
+      Instagram's own engagement notification is suppressed
+- [ ] A message request produces a notification
+- [ ] A voice/video call produces a notification
+- [ ] Tapping the notification opens the app on the inbox (through `UrlPolicy`)
+- [ ] The feature and its content mode survive a reboot
+- [ ] Turning the feature off stops the re-posting
 
 ---
 
@@ -637,9 +677,166 @@ smoothness test.
 3. **Google and Facebook login do not work** inside a WebView.
 4. **Instagram may challenge an unfamiliar login.** This is Instagram's security
    system, not an app bug.
-5. **No push notifications.** New messages require opening the app.
+5. **Push notifications require the Instagram app.** The next planned feature is
+   specified (§12) and in progress: it intercepts the notifications Instagram's
+   native app posts. Until it ships, and for users who do not have the Instagram
+   app installed, new messages still require opening Minimal Instagram.
 6. **Voice and video calls may not work** inside a WebView (camera/microphone
    permissions and WebRTC support). Their buttons are left visible by design;
    whether they function is a known unknown recorded in `PROGRESS.md`.
 7. **Session invalidation is outside our control.** Instagram can log the user
    out at any time.
+
+---
+
+## 12. Push notifications — local interception
+
+**Status: specified 2026-11-30.** The delivery mechanism is decided: the app
+intercepts the notifications that Instagram's native Android app posts, suppresses
+the ones that are not messages, and re-posts the useful ones as its own
+notifications. No backend, no push SDK, no network calls of our own, and no new
+third-party dependency.
+
+### 12.1 How it works
+
+1. The user installs the Instagram app alongside Minimal Instagram and keeps
+   Instagram's notifications enabled. Instagram posts a notification whenever
+   something happens (a DM, a like, a follow, a call, …).
+2. A native `NotificationListenerService`
+   (`android.service.notification.NotificationListenerService`) in Minimal
+   Instagram is woken by the system on every posted notification. It checks the
+   posting package first and ignores everything that is not
+   `com.instagram.android`.
+3. For an Instagram notification it reads only the fields needed to decide and to
+   display: title, text, sub-text, big text, category, channel id/name and any
+   extra that carries a thread id. Nothing is written to disk, logged in release,
+   or sent anywhere.
+4. A pure classifier puts the notification into one of three kept buckets (direct
+   message, message request, call) or the dropped bucket (every engagement or
+   announcement type). Unknown types are kept — the classifier fails open.
+5. For a kept notification the service posts Minimal Instagram's own notification
+   (default content: sender + preview), and only after that post succeeds does it
+   cancel Instagram's original (via `cancelNotification(key)`, the non-deprecated
+   API). This ordering means a crash, or a missing `POST_NOTIFICATIONS`
+   permission, leaves Instagram's notification in place rather than losing the
+   message. Cancelling the original is controlled by **Settings → Notifications →
+   Hide Instagram's notifications**, on by default; when off, Instagram's
+   notifications are left untouched.
+6. Tapping the notification opens Minimal Instagram on the inbox, through
+   `instagram_routes.dart` and `UrlPolicy` like every other navigation. If a
+   thread id is ever reliably available it may open the thread directly; the
+   inbox is the guaranteed fallback.
+
+### 12.2 Privacy boundary
+
+- The service is technically handed every app's notifications. It reads each
+  notification's package name and discards everything that is not Instagram
+  **before reading any content**. Non-Instagram notifications are never
+  inspected.
+- Instagram notification text (sender and preview) is read **transiently, in
+  memory only**, to classify it and render the replacement. It is never written
+  to disk, never logged in release builds, and never transmitted. The "no network
+  calls of our own" rule (`AGENTS.md` §2.5) is unchanged and unexercised: this
+  feature makes no network call.
+- The app still never sees credentials and never reads the WebView session
+  (§7). The WebView session is not involved in any step.
+- The user is in control: the feature is **off by default**, and enabling it
+  requires granting the system "Notification access" permission and (on
+  Android 13+) the `POST_NOTIFICATIONS` permission. Signing out of Instagram or
+  clearing the session has no effect on the listener's permissions.
+
+### 12.3 Notification content
+
+The replacement notification shows one of three forms, chosen in Settings →
+Notifications:
+
+| Mode | Content |
+| --- | --- |
+| Sender + preview (default) | Sender name and the message preview |
+| Sender only | Sender name and "New message" |
+| Generic | "New message" with no sender |
+
+The default is **Sender + preview**. The notification is posted with private
+visibility and no more detail than the chosen mode, so the lock screen never
+shows more than the user selected.
+
+The re-post is **silent** (channel importance low: no sound, no heads-up, still
+visible in the shade). Instagram's own sound fires before a listener can cancel
+it, so a sounding re-post would ring twice; Instagram's notification sound is
+the single alert.
+
+### 12.4 Filter policy
+
+- **Kept:** direct-message notifications, message-request notifications, and
+  voice/video call notifications.
+- **Dropped (cancelled, not re-posted):** likes, comments, follows, mentions,
+  story replies, live videos, reels, reminders, and any other engagement or
+  announcement notification.
+- **Fail open.** A notification the classifier cannot place in a dropped bucket
+  is kept and shown. The costly failure is dropping a real message, so the
+  classifier only drops when it is confident; it never guesses a DM away.
+
+The filter is **best effort**, the same honest status as the DOM sanitizer
+(`AGENTS.md` §2.7). Instagram's notification channels, categories and text are
+not a public contract and can change. A wrong classification degrades to either a
+noisy notification (annoying) or, if Instagram renames the DM channel, a missed
+message — the latter is why the classifier fails open. This limitation is
+recorded in `PROGRESS.md`.
+
+The observed discriminator (spike, 2026-11-30) is the notification `channelId`
+(`ig_direct` for messages, `ig_direct_video_chat` for calls, `ig_likes` /
+`ig_highlights` / `ig_heads_up_comments` for engagement) plus a
+`com.instagram.android.igns.logging.push_category` extra, which separates a real
+message (`direct_v2_text`) from "liked your message" (`direct_v2_user_reaction`).
+The concrete field inventory lives in `PROGRESS.md` §20.
+
+### 12.5 Dependencies and permissions
+
+- `BIND_NOTIFICATION_LISTENER_SERVICE` — declared on the service; grants the
+  ability to receive notifications once the user enables it in system settings.
+- `POST_NOTIFICATIONS` — runtime permission on Android 13+ (API 33) for posting
+  our own notification. Requested only when the user enables the feature.
+- Two silent notification channels ("Messages" and "Calls") on Android 8+
+  (API 26), created at low importance so the re-post never sounds.
+- **No new third-party dependency.** Everything is Android framework API plus a
+  small platform channel owned by the app. `AGENTS.md` §2.6 needs no package
+  justification because no package is added.
+
+### 12.6 Lifecycle and edge cases
+
+- **Off / default.** The feature ships disabled. Until the user opts in, the
+  listener is registered but does nothing, and no permission is requested.
+- **Permission denied.** If "Notification access" is off, the listener never
+  fires and the setting reports the feature as not enabled. If
+  `POST_NOTIFICATIONS` is denied, the listener still classifies but never cancels
+  Instagram's original (it cannot post a replacement), so messages are not lost.
+- **Reboot / process death.** Android re-binds the listener after reboot and
+  after the process is killed; the notification-access grant persists. No
+  background service is kept alive, so there is no battery cost.
+- **Doze / offline.** The listener is event-driven and needs no network; Doze
+  does not prevent delivery because Instagram posts the notifications.
+- **Sign-out / session expiry.** Unrelated to the listener. If the session ended,
+  the app still opens on the login page; the notification simply opens the app.
+- **Bursts.** Multiple Instagram notifications for one conversation are collapsed
+  into one replacement where the platform groups them; otherwise each is shown
+  and a tap still opens the inbox.
+- **Force-stop.** Force-stopping the app also stops the listener until the user
+  next opens the app; this is Android's standard behavior, documented rather than
+  worked around.
+- **Ongoing notifications.** A ringing call is `FLAG_ONGOING_EVENT` and cannot be
+  cancelled by a listener, so it is left alone (not re-posted, to avoid a
+  duplicate). The "missed call" that follows it is a normal notification and is
+  re-posted and cancelled like any message.
+- **Hide Instagram's notifications (off).** When the user turns this setting off,
+  no Instagram notification is cancelled: engagement shows from Instagram as
+  before, and a message shows both Instagram's copy and ours.
+
+### 12.7 Acceptance (M10)
+
+- `flutter analyze` clean; `flutter test` green (unit + widget); the Kotlin
+  classifier's unit tests green; integration tests green.
+- On device (manual, real account): enabling the feature walks the
+  notification-access and `POST_NOTIFICATIONS` flows; a DM produces a Minimal
+  Instagram notification with the chosen content; a like/follow produces none;
+  tapping the notification opens the inbox; the setting survives a restart. See
+  §10.7.

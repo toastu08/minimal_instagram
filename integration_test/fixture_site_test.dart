@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:minimal_instagram/core/settings/app_settings.dart';
 import 'package:minimal_instagram/navigation/url_policy.dart';
+import 'package:minimal_instagram/notifications/notification_controller.dart';
 import 'package:minimal_instagram/webview/browser_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -127,6 +128,7 @@ Future<_Browser> _pumpBrowser(
     MaterialApp(
       home: BrowserScreen(
         settings: settings,
+        notifications: NotificationController(),
         startUrl: _inbox,
         policy: UrlPolicy.fixtureSite(port: _port),
         onControllerReady: ready.complete,

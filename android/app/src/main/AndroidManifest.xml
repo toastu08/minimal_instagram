@@ -3,6 +3,9 @@
          it only existed in the debug/profile manifests, which made every
          release build unable to load a page. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- For re-posting intercepted Instagram notifications (Android 13+). The
+         system's "Notification access" is separate and granted via settings. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="Minimal Instagram"
         android:name="${applicationName}"
@@ -35,6 +38,18 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Reads Instagram's notifications and re-posts messages as our own.
+             Requires "Notification access" to be granted in system settings;
+             the feature is inert until the user enables it in Settings. -->
+        <service
+            android:name=".NotificationInterceptorService"
+            android:exported="false"
+            android:label="Minimal Instagram"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+        </service>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

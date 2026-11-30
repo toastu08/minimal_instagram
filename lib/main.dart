@@ -10,6 +10,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'app.dart';
 import 'core/settings/app_settings.dart';
+import 'notifications/notification_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,5 +26,9 @@ Future<void> main() async {
   // wrong rules.
   final AppSettings settings = await AppSettings.load();
 
-  runApp(MinimalInstagramApp(settings: settings));
+  // The notification feature's native state is owned by Kotlin; this controller
+  // is the app's handle on it. Created here so it outlives the widget tree.
+  final NotificationController notifications = NotificationController();
+
+  runApp(MinimalInstagramApp(settings: settings, notifications: notifications));
 }

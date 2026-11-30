@@ -6,15 +6,23 @@
 import 'package:flutter/material.dart';
 
 import 'core/settings/app_settings.dart';
+import 'notifications/notification_controller.dart';
 import 'webview/browser_screen.dart';
 
 /// The root widget.
 class MinimalInstagramApp extends StatelessWidget {
   /// Creates the app.
-  const MinimalInstagramApp({super.key, required this.settings});
+  const MinimalInstagramApp({
+    super.key,
+    required this.settings,
+    required this.notifications,
+  });
 
   /// Persisted preferences, loaded before the first frame.
   final AppSettings settings;
+
+  /// The notification feature's controller, owned by [main].
+  final NotificationController notifications;
 
   @override
   Widget build(BuildContext context) {
@@ -23,7 +31,7 @@ class MinimalInstagramApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: _themeFor(Brightness.light),
       darkTheme: _themeFor(Brightness.dark),
-      home: BrowserScreen(settings: settings),
+      home: BrowserScreen(settings: settings, notifications: notifications),
     );
   }
 

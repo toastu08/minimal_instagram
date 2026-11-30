@@ -27,6 +27,8 @@ import '../core/settings/app_settings.dart';
 import '../navigation/dm_transition.dart';
 import '../navigation/instagram_routes.dart';
 import '../navigation/url_policy.dart';
+import '../notifications/notification_content_mode.dart';
+import '../notifications/notification_controller.dart';
 import '../ui/common/app_wordmark.dart';
 import '../ui/common/dm_transition_overlay.dart';
 import '../ui/common/error_view.dart';
@@ -45,6 +47,7 @@ class BrowserScreen extends StatefulWidget {
   const BrowserScreen({
     super.key,
     required this.settings,
+    required this.notifications,
     this.startUrl,
     this.policy,
     this.onControllerReady,
@@ -52,6 +55,9 @@ class BrowserScreen extends StatefulWidget {
 
   /// Persisted preferences, owned by the app root.
   final AppSettings settings;
+
+  /// The notification feature's controller, owned by [main].
+  final NotificationController notifications;
 
   /// The first page to load. Null means [AppConfig.startUrl].
   final Uri? startUrl;
@@ -194,12 +200,17 @@ class _BrowserScreenState extends State<BrowserScreen>
       vsync: this,
       duration: _fastTiming.slideIn,
     );
+    // The notification feature's state lives natively; read it once the engine
+    // is up, and route a tapped notification to the inbox.
+    widget.notifications.onOpenInbox = () => unawaited(_loadInbox());
+    unawaited(widget.notifications.refresh());
     unawaited(_loadGuardScript());
   }
 
   @override
   void dispose() {
     widget.settings.reelPolicy.removeListener(_onReelPolicyChanged);
+    widget.notifications.onOpenInbox = null;
     _transitionToken++;
     _holdTimer?.cancel();
     _transitionController.dispose();
@@ -787,10 +798,35 @@ class _BrowserScreenState extends State<BrowserScreen>
             widget.settings.setBlockReels(policy == ReelPolicy.block),
         animationsEnabled: widget.settings.animationsEnabled,
         onAnimationsChanged: widget.settings.setAnimationsEnabled,
+        notificationsEnabled: widget.notifications.enabled,
+        onNotificationsChanged: (bool enabled) =>
+            unawaited(_onNotificationsChanged(enabled)),
+        notificationContentMode: widget.notifications.contentMode,
+        onNotificationContentModeChanged: (NotificationContentMode mode) =>
+            unawaited(widget.notifications.setContentMode(mode)),
+        listenerEnabled: widget.notifications.listenerEnabled,
+        onOpenListenerSettings: () =>
+            unawaited(widget.notifications.openListenerSettings()),
+        hideInstagram: widget.notifications.hideInstagram,
+        onHideInstagramChanged: (bool hide) =>
+            unawaited(widget.notifications.setHideInstagram(hide)),
         onClearSession: _clearSession,
         version: AppConfig.version,
       ),
     );
+  }
+
+  /// Enables or disables the notification feature.
+  ///
+  /// Enabling first asks for POST_NOTIFICATIONS (Android 13+), then persists the
+  /// flag and re-reads the listener grant so the settings sheet can tell the
+  /// user whether "Notification access" is still missing.
+  Future<void> _onNotificationsChanged(bool enabled) async {
+    if (enabled) {
+      await widget.notifications.requestPostNotifications();
+    }
+    await widget.notifications.setEnabled(enabled);
+    await widget.notifications.refreshAccess();
   }
 
   /// Deletes everything Instagram left on the device, then shows the login page.

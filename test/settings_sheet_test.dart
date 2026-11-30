@@ -12,6 +12,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minimal_instagram/navigation/url_policy.dart';
+import 'package:minimal_instagram/notifications/notification_content_mode.dart';
 import 'package:minimal_instagram/ui/settings/settings_sheet.dart';
 
 void main() {
@@ -21,6 +22,14 @@ void main() {
     ValueChanged<ReelPolicy>? onPolicyChanged,
     ValueNotifier<bool>? animations,
     ValueChanged<bool>? onAnimationsChanged,
+    ValueNotifier<bool>? notifications,
+    ValueChanged<bool>? onNotificationsChanged,
+    ValueNotifier<NotificationContentMode>? contentMode,
+    ValueChanged<NotificationContentMode>? onContentModeChanged,
+    ValueNotifier<bool?>? listenerEnabled,
+    VoidCallback? onOpenListenerSettings,
+    ValueNotifier<bool>? hideInstagram,
+    ValueChanged<bool>? onHideInstagramChanged,
     VoidCallback? onClear,
   }) async {
     final ValueNotifier<bool> animationsNotifier =
@@ -38,6 +47,21 @@ void main() {
                     onReelPolicyChanged: onPolicyChanged ?? (ReelPolicy _) {},
                     animationsEnabled: animationsNotifier,
                     onAnimationsChanged: onAnimationsChanged ?? (bool _) {},
+                    notificationsEnabled:
+                        notifications ?? ValueNotifier<bool>(false),
+                    onNotificationsChanged:
+                        onNotificationsChanged ?? (bool _) {},
+                    notificationContentMode:
+                        contentMode ??
+                        ValueNotifier<NotificationContentMode>(
+                          NotificationContentMode.senderPreview,
+                        ),
+                    onNotificationContentModeChanged:
+                        onContentModeChanged ?? (NotificationContentMode _) {},
+                    listenerEnabled: listenerEnabled ?? ValueNotifier<bool?>(true),
+                    onOpenListenerSettings: onOpenListenerSettings ?? () {},
+                    hideInstagram: hideInstagram ?? ValueNotifier<bool>(true),
+                    onHideInstagramChanged: onHideInstagramChanged ?? (bool _) {},
                     onClearSession: () async => onClear?.call(),
                     version: '9.9.9',
                   ),
@@ -112,7 +136,9 @@ void main() {
     expect(find.text('Motion'), findsOneWidget);
     expect(find.text('Slide transitions'), findsOneWidget);
 
-    final SwitchListTile control = tester.widget(find.byType(SwitchListTile));
+    final SwitchListTile control = tester.widget(
+      find.widgetWithText(SwitchListTile, 'Slide transitions'),
+    );
     expect(control.value, isTrue);
   });
 
@@ -146,7 +172,9 @@ void main() {
     animations.value = false;
     await tester.pumpAndSettle();
 
-    final SwitchListTile control = tester.widget(find.byType(SwitchListTile));
+    final SwitchListTile control = tester.widget(
+      find.widgetWithText(SwitchListTile, 'Slide transitions'),
+    );
     expect(control.value, isFalse);
   });
 
@@ -192,5 +220,91 @@ void main() {
 
     expect(calls, 1);
     expect(find.text('Settings'), findsNothing);
+  });
+
+  testWidgets('shows the notifications toggle, off by default', (
+    WidgetTester tester,
+  ) async {
+    await openSheet(
+      tester,
+      policy: ValueNotifier<ReelPolicy>(ReelPolicy.allow),
+    );
+
+    expect(find.text('Notifications'), findsOneWidget);
+    final SwitchListTile control = tester.widget(
+      find.widgetWithText(SwitchListTile, 'Message notifications'),
+    );
+    expect(control.value, isFalse);
+  });
+
+  testWidgets('reports a notification enable change', (
+    WidgetTester tester,
+  ) async {
+    final List<bool> changes = <bool>[];
+    await openSheet(
+      tester,
+      policy: ValueNotifier<ReelPolicy>(ReelPolicy.allow),
+      onNotificationsChanged: changes.add,
+    );
+
+    await tester.ensureVisible(find.text('Message notifications'));
+    await tester.tap(find.text('Message notifications'));
+    await tester.pumpAndSettle();
+
+    expect(changes, <bool>[true]);
+  });
+
+  testWidgets('shows the notification access prompt when access is missing', (
+    WidgetTester tester,
+  ) async {
+    await openSheet(
+      tester,
+      policy: ValueNotifier<ReelPolicy>(ReelPolicy.allow),
+      listenerEnabled: ValueNotifier<bool?>(false),
+    );
+
+    expect(find.text('Notification access'), findsOneWidget);
+    expect(find.textContaining('Not granted'), findsOneWidget);
+  });
+
+  testWidgets('shows the content mode, defaulting to sender + preview', (
+    WidgetTester tester,
+  ) async {
+    await openSheet(
+      tester,
+      policy: ValueNotifier<ReelPolicy>(ReelPolicy.allow),
+    );
+
+    expect(find.text('Content'), findsOneWidget);
+    expect(find.text('Sender + preview'), findsOneWidget);
+  });
+
+  testWidgets('shows the hide-Instagram switch, on by default', (
+    WidgetTester tester,
+  ) async {
+    await openSheet(
+      tester,
+      policy: ValueNotifier<ReelPolicy>(ReelPolicy.allow),
+    );
+
+    final SwitchListTile control = tester.widget(
+      find.widgetWithText(SwitchListTile, 'Hide Instagram\'s notifications'),
+    );
+    expect(control.value, isTrue);
+  });
+
+  testWidgets('reports a hide-Instagram change', (WidgetTester tester) async {
+    final List<bool> changes = <bool>[];
+    await openSheet(
+      tester,
+      policy: ValueNotifier<ReelPolicy>(ReelPolicy.allow),
+      onHideInstagramChanged: changes.add,
+    );
+
+    await tester.ensureVisible(find.text('Hide Instagram\'s notifications'));
+    await tester.tap(find.text('Hide Instagram\'s notifications'));
+    await tester.pumpAndSettle();
+
+    expect(changes, <bool>[false]);
   });
 }

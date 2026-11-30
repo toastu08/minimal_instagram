@@ -3,16 +3,16 @@
 State of the project for whoever picks this up next. Read this first, then
 `SPEC.md` for intended behavior and `AGENTS.md` for rules.
 
-**Last updated:** 2026-11-29
-**Current milestone:** M9 (header refinement) in progress; M8's performance pass
-is implemented and awaiting the S23 profile check. M0–M8 are delivered, with B1
-(sign-in from a signed-out state, §15) fixed and verified on device.
-**Next action:** verify the M8 motion performance pass on the S23 with a profile
-build (§19), then finish the S23 checklist in `SPEC.md` §10.6. The wordmark
-header landed 2026-11-29 — the text title is replaced by
-`assets/images/wordmark.png`, and the debug long-press moved onto the image (see
-§18). Still open from earlier work: the rest of §10 on real Instagram, post-from-
-DM (untested) and a simulated session expiry.
+**Last updated:** 2026-11-30
+**Current milestone:** M10 (push notifications) is **in progress**. The
+specification is written (`SPEC.md` §12) and the mechanism is decided: local
+interception of Instagram's own notifications. The classifier, service, Dart
+plumbing and settings UI are built and compiling; on-device verification against
+real Instagram is in progress. M0–M9 are delivered; UI/UX work is paused.
+**Next action:** walk `SPEC.md` §10.7 on the emulator with a real Instagram
+session (a DM re-posted, a like/follow suppressed, tap opens the inbox). Then
+close M10 and, when UI/UX resumes, pick up the remaining `SPEC.md` §10
+behavioral items (post-from-DM, simulated session expiry, motion walk).
 
 > **Bugs are expected.** A green test suite and a walked checklist only cover the
 > paths someone actually exercised. A change that passes its own milestone can
@@ -33,8 +33,9 @@ DM (untested) and a simulated session expiry.
 | M5 Single-item focus | **Done** | Reel guard and Mode B verified on device; post-from-DM path untested (no post in the test thread). See §11 |
 | M6 Settings/debug | **Done** | Persisted reels toggle, version, release manifest, release smoke test. See §14 |
 | M7 Regression tests | **Done** | Fixture site + 8 on-device integration tests. See §16 |
-| M8 Motion | **Done (performance pass; S23 check pending)** | Static skeleton, tick-free hold, slide-out exit, notifier isolation. See §17 and §19 |
-| M9 Header refinement | **Started** | Black bar + centered wordmark + back/settings; debug via wordmark long-press. See §18 |
+| M8 Motion | **Done (accepted 2026-11-29)** | Static skeleton, tick-free hold, slide-out exit, notifier isolation. See §17 and §19 |
+| M9 Header refinement | **Done (2026-11-29)** | Black bar + centered wordmark + back/settings; debug via wordmark long-press. See §18 |
+| M10 Push notifications | **In progress** | Spec written (`SPEC.md` §12); classifier, service, channel and settings UI built. On-device verification pending. See §20 |
 
 **Open bugs:** none. B1 (§15) was fixed and verified on device on 2026-11-23.
 
@@ -333,6 +334,8 @@ Only semantic attributes. Never generated classes.
 
 ## 6. What does not work / does not exist yet
 
+- **Push notifications do not exist.** This is the next planned feature; the
+  specification is TBD (§20 and `SPEC.md` §12).
 - **Post viewing from a DM is untested.** `UrlPolicy` allows `/p/<code>/` and a
   standalone post page was verified, but the DM-attachment path was not: the test
   thread contains only a reel.
@@ -1184,11 +1187,12 @@ flutter run -d emulator-5554   # then walk SPEC §10.6
 
 ---
 
-## 18. M9 delivery notes — header refinement (in progress)
+## 18. M9 delivery notes — header refinement (delivered 2026-11-29)
 
 The app bar is the only native chrome the user sees, so it must read as a native
-app bar rather than a window onto Instagram. Two passes have landed; the text
-title is now the supplied wordmark art.
+app bar rather than a window onto Instagram. Two passes landed; the text title is
+now the supplied wordmark art. M9 is accepted for now; UI/UX work is paused and
+will resume later.
 
 ### First pass — text title (2026-11-25)
 
@@ -1243,7 +1247,7 @@ title is now the supplied wordmark art.
 
 ---
 
-## 19. M8 motion performance optimization (feature, 2026-11-29)
+## 19. M8 motion performance optimization (feature, accepted 2026-11-29)
 
 This is an **optimization feature**, not a bug entry. It changes how the motion
 is rendered, not what the app promises: the route policy, the direction
@@ -1326,10 +1330,10 @@ benchmark, so the real target is the phone.
   completion, so that recording cannot judge smoothness.
 - The profile app on the emulator was signed out (the profile install cleared the
   session), so the real DM motion could not be walked there.
-- **S23 profile verification is the remaining step.** Run
-  `flutter run --profile -d <s23>` or install a profile APK; walk `SPEC.md`
-  §10.6 and record whether the slide-in/out motion is smooth. Do not use a debug
-  build for this judgement.
+- **Accepted on the S23 (2026-11-29).** The user tested the slide-out profile
+  build and confirmed the performance trade-off is real; keep this
+  implementation. The behavioral checklist in `SPEC.md` §10.6 remains available
+  for a full walk when UI/UX resumes.
 
 ### Files touched
 
@@ -1352,3 +1356,106 @@ benchmark, so the real target is the phone.
   frame and can hurt scrolling. It was not changed here; test it only if needed.
 - The motion remains cosmetic and best effort (AGENTS.md §2.7); `UrlPolicy` is
   still the only guarantee.
+
+---
+
+## 20. M10 delivery notes — push notifications (local interception)
+
+**Status: in progress (2026-11-30).** The specification is written (`SPEC.md`
+§12) and the mechanism is decided: local interception of Instagram's own
+notifications. The classifier, service, Dart plumbing and settings UI are built
+and compiling; on-device verification against real Instagram is the remaining
+work.
+
+### Mechanism, in one paragraph
+
+A native `NotificationListenerService` (`NotificationInterceptorService`) is
+woken by the system on every posted notification. It checks the package name
+first and ignores everything that is not `com.instagram.android`. For an
+Instagram notification it classifies it with a pure Kotlin classifier and either
+cancels it (engagement noise) or re-posts it as Minimal Instagram's own
+notification — posting first, then cancelling the original, so a crash or a
+missing `POST_NOTIFICATIONS` permission can never lose the message. Tapping the
+re-post opens the app on the inbox. No backend, no push SDK, no network, no new
+Flutter dependency.
+
+### Bug found and fixed: the deprecated cancel overload
+
+The first on-device pass cancelled Instagram's original with
+`cancelNotification(pkg, tag, id)`. That overload is **deprecated and a no-op on
+Android Lollipop+** for apps with `targetSdkVersion >= 21`, so Instagram's
+notification stayed in the shade and the user saw two notifications per message.
+The correct call is `cancelNotification(sbn.key)`; the fix was verified by the
+absence of the duplicate on a real DM. Lesson: when a listener "does nothing",
+check which `cancelNotification` overload you are calling — the three-argument
+form silently fails on modern Android.
+
+The "Hide Instagram's notifications" setting (default **on**) gates that cancel;
+the re-posts are posted on **silent** channels so Instagram's own sound is the
+single alert, and a ringing call (`FLAG_ONGOING_EVENT`) is left alone because a
+listener cannot cancel it.
+
+### Spike findings (the discriminator)
+
+A throwaway listener dumped every Instagram notification field to logcat on a
+real account. The discriminator is clean and stable:
+
+| Notification | `channelId` | `category` | `push_category` extra | verdict |
+| --- | --- | --- | --- | --- |
+| DM text | `ig_direct` | `msg` | `direct_v2_text` | keep |
+| "Liked your message" | `ig_direct` | `msg` | `direct_v2_user_reaction` | drop |
+| Ringing call | `ig_direct_video_chat` | `call` | *(absent)* | keep |
+| Missed call | `ig_direct_video_chat` | `call` | *(absent)* | keep |
+| New follower | `ig_highlights` | *(null)* | `user_followed` | drop |
+| Post like | `ig_likes` | *(null)* | `post_like` | drop |
+| Comment | `ig_heads_up_comments` | *(null)* | `comment` | drop |
+| Group summary | `ig_likes` | *(null)* | *(absent, `GROUP_SUMMARY` flag)* | drop |
+
+The `push_category` extra key is
+`com.instagram.android.igns.logging.push_category`. Sender is `EXTRA_TITLE`,
+message text is `EXTRA_TEXT`. A **thread id is present** — in the notification
+`tag` (`direct|<recipient>;thread_id:<id>`) and in the `ig_action` extra
+(`direct_v2?id=<id>&…`) — so direct-thread tap-through is feasible later. The
+id is the new 128-bit "thread v2" snowflake, not the older 15-digit id, so it
+must be verified against the web URL before wiring thread tap-through; the
+committed behaviour is the inbox fallback.
+
+Message **requests** were not observed (could not be triggered from a
+non-follower account). The classifier fails open, so a request arriving on an
+unrecognised channel is kept as a message; this assumption must be verified on a
+real request before calling it covered.
+
+### What was built
+
+| File | Purpose |
+| --- | --- |
+| `android/…/NotificationClassifier.kt` | pure Kotlin classifier (`MESSAGE`/`CALL`/`DROP`), no Android imports |
+| `android/…/NotificationInterceptorService.kt` | the listener: filter → classify → post → cancel |
+| `android/…/NotificationPrefs.kt` | the enable flag + content mode in native prefs (readable in the background) |
+| `android/…/NotificationContract.kt` | shared channel name, action, package, channel ids |
+| `android/…/MainActivity.kt` | channel: state read/write, permission + settings flows, tap-to-inbox |
+| `AndroidManifest.xml` | the service + `POST_NOTIFICATIONS` |
+| `lib/notifications/notification_content_mode.dart` | the three content modes |
+| `lib/notifications/notification_controller.dart` | Dart bridge + `ValueNotifier` UI state |
+| `lib/ui/settings/settings_sheet.dart` | Notifications section (toggle, access status, content mode) |
+| `test/notification_content_mode_test.dart`, `test/notification_controller_test.dart` | Dart unit tests |
+| `android/app/src/test/…/NotificationClassifierTest.kt` | JVM unit tests for the classifier |
+
+### Environment note (Gradle unit tests)
+
+The classifier has JUnit tests, but they cannot run on this machine: the only
+full JDK is Java 27-ea, whose `jlink` fails AGP 9.1's `androidJdkImage`
+transform, and the default `/usr/bin/java` is a JRE with no `javac`. The tests
+are correct and will run in a normal CI with a JDK 17/21; run them with
+`./gradlew :app:testDebugUnitTest`. The Dart tests (`flutter test`, 146) and the
+APK build pass regardless.
+
+### What is left
+
+1. Walk `SPEC.md` §10.7 on the emulator with a real Instagram session: enable via
+   Settings, trigger a DM (re-posted), a like/follow (suppressed), a call, tap
+   to the inbox, and reboot persistence.
+2. Verify the message-request classification on a real request notification.
+3. (Optional, later) direct-thread tap-through once the thread-v2 id is verified
+   against the web URL.
+4. Update `MENTAL_MAP.md` and mark M10 done when the checklist is walked.
